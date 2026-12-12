@@ -10,6 +10,22 @@ one universal jar for Paper/Folia/CanvasMC 26.1-26.3 as
 `linearmc-horizon-26.1-26.3-<project>+build.<N>.jar`, built against the
 oldest bundle with `api-version: 26.1`.
 
+## v1.4.0-release.2
+
+A companion build of the same patch set on newer upstream builds. No
+LinearMC code changed; the patches apply unchanged on both forks.
+
+### Matrix
+- Folia fork 26.3: `ver/26.3.x` at `4e39ccda`, build #30 (was #28). Two Paper
+  updates: map tracking and unused map data, merchant API fixes, and a crash
+  fix for player kicks through the management API.
+- CanvasMC 26.3: build #1060 (`7b8da22c`, was #1047). The same Paper updates
+  and a Moonrise sync, plus CanvasMC work on packet writes, spawning and
+  region ticking, and a fix that keeps scheduled tick priority when regions
+  merge. The light engine version goes from 10 to 11, so existing chunks can
+  be relit and saved again when they load.
+- Horizon 1.0.0: unchanged (stable #90, Paper/Folia/CanvasMC 26.1-26.3).
+
 ## v1.4.0-release.1
 
 ### Matrix

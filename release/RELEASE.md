@@ -32,12 +32,12 @@ used by the release notes and asset suffix. The Horizon pin lives at
 `HORIZON_BUILD` (the Horizon Jenkins build of `HORIZON_REF`, not the Paper
 dev-bundle build) plus `HORIZON_MC_RANGE`.
 
-Supported matrix (v1.4.0-release.1):
+Supported matrix (v1.4.0-release.2):
 
 | Leg | Pin | Build |
 | --- | --- | --- |
-| Folia 26.3 | `ver/26.3.x` at `b5c780830a3987889675871592c76668f37d88cb` | #28 |
-| CanvasMC 26.3 | `main` at `59357cb71a198591a940e079e9323376e952c84e` | #1047 |
+| Folia 26.3 | `ver/26.3.x` at `4e39ccda910bb159c647468e9c05276eb69f9c0e` | #30 |
+| CanvasMC 26.3 | `main` at `7b8da22c18ff9855568fea2acfb13cd5a864b7e1` | #1060 |
 | Horizon 1.0.0 | `31d1a1b7` (Horizon stable #90); Paper `26.1.2.build.74-stable` | #90 |
 
 Folia 26.1.x and CanvasMC 26.1.2/26.2 are archived under `versions/servers/removed/` (Folia 26.1.2 hosts are served by

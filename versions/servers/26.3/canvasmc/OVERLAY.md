@@ -1,7 +1,7 @@
 # Canvas post-apply layer, line 26.3
 
-Upstream pin: Canvas `main` at `59357cb7`, build **#1047** (de-facto stable 26.3:
-`channel=STABLE`, `mcVersion=26.3`; no `ver/26.3` branch exists upstream).
+Upstream pin: Canvas `main` at `7b8da22c`, build **#1060** (de-facto stable 26.3:
+`channel=STABLE`, `mcVersion=26.3`; upstream `ver/26.3` points at the same commit).
 Pin source is `upstream.canvas.properties` next to this file.
 
 This leg follows the model of the former 26.1/26.2 Canvas legs. It adds no
