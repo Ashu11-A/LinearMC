@@ -17,6 +17,13 @@ description: Choose and run the right LinearMC tests - core JUnit, fork Linear s
 | Live smoke | `scripts/server-smoke.sh <dir> <loadgen\|forceload\|idle> <sec> [horizon] [format]` | Boot, write path, flush, stop on real servers |
 | Live migration | `scripts/migration-smoke.sh <template-dir> <server.jar\|horizon.jar>` | Pre-existing `.mca` world → LINEAR without regeneration, new `.linear` region, clean stop without `save-all` (markers A–D), final stop drain, live `/linear convert` never deleting an open `.mca` (markers E–G, with a control region proving the job ran) |
 | Live unload flush | `scripts/unload-smoke.sh <template-dir> <server.jar\|horizon.jar>` | After `forceload remove` + flush-frequency wait, both region `.linear` files are on disk (fresh mtime, header+footer magic) while the server still runs; restart keeps markers U/V |
+| Live last writes | `scripts/stoploss-smoke.sh <template-dir> <jar>` | Region cache of 4, 6 boots: the last write of 192 chunks before `stop` is on disk, zero failed writes. A race: fewer than 6 boots prove nothing |
+| Live eviction | `scripts/eviction-smoke.sh <template-dir> <jar>` | Region cache of 4 under rolling load, change and unload: 48 markers exact after the stop and after a restart, no rollback |
+| Live new regions | `scripts/newregion-smoke.sh <template-dir> <jar>` | Regions evicted before their first flush: 576 markers exact, twice |
+| Live conflict | `scripts/conflict-smoke.sh <template-dir> <jar>` | `.mca` and `.linear` of one region with different chunks: both files stay byte-identical and the log names them; control without the `.linear` converts |
+| Live old worlds | `scripts/old-worlds-smoke.sh <template-dir> <jar> <java-template-dir> <java-jar>` | Worlds that the released Java version wrote as ANVIL, V1, V2, V3 and B_LINEAR open intact, take new chunks, and open again on the Java version |
+| Live Kotlin plugin | `scripts/kotlin-plugin-smoke.sh <template-dir> <jar>` | A plugin with its own, newer Kotlin library sees only its own copy, and LinearMC works beside it |
+| Live player order | `scripts/player-order-session.sh <template-dir> <jar> [minutes]` | A person joins; steps in `player-order.md`. Exit 3 = INCONCLUSIVE, never a PASS |
 
 ## Live matrix (max ~5 min per server)
 
@@ -36,6 +43,8 @@ Scenarios. Fresh worlds alone are not enough:
 - **Permissions**: `/linear stats` with only `linear.command.linear`, only `linear.command.linearstats`, and as op.
 
 Console notes: Paper logs `say` output, Canvas does not. Prove state through command feedback such as `Changed the block at …`, as `migration-smoke.sh` does. Folia may log a harmless `captureTreeGeneration` NPE for console `setblock`.
+
+The scripts from "Live last writes" down share `scripts/lib/live.sh`. They take a jar name inside the template or the path of another server jar, count failed writes and reads of **all** chunks in the log, and decode every stored chunk of the stopped world (`scripts/lib/WorldCheck.java`) with the reader of the released Java version. A passing run deletes its copied server libraries (`KEEP_WORK=1` keeps them). They need 11 GB of free disk (`MIN_FREE_GB`). Not covered: an old chunk version left behind without any log line in a chunk that has no marker.
 
 Read-back without a server: write a small JUnit or `jshell` snippet using `net.linear.LinearRegionFile` (there is no CLI entry point). Record results in `tests/RESULTS.md` and summarize them in the PR.
 

@@ -197,6 +197,9 @@ class Probe:
     def classpath(self):
         if self.cp is not None:
             return self.cp
+        if os.environ.get('PROBE_CP'):  # already compiled by scripts/lib/probe.sh
+            self.cp = os.environ['PROBE_CP']
+            return self.cp
         libs = next((d for d in (os.environ.get('CORE_LIBS'), os.path.join(REPO, 'proof', 'corelibs'), '/tmp/opencode/corelibs')
                      if d and os.path.isfile(os.path.join(d, 'zstd-jni.jar'))), None)
         if libs is None:
@@ -386,6 +389,7 @@ def main():
                     pass
     baseline = copy_baseline(level, os.path.join(snapdir, 'baseline'))
     snaps, chest_snaps, start_pairs = [], [], []
+    notes, skipped = [], 0
     if chest is not None:
         creg, _, _ = region_file(level, 'minecraft:overworld', chest[0] >> 4, chest[2] >> 4)
         for i, fp in enumerate(sorted(seen)):
@@ -394,7 +398,6 @@ def main():
                 start_pairs.append((os.path.join(cd, os.path.basename(fp)), snapshot(cd, fp, creg) if creg else None))
             except OSError as e:
                 notes.append('start-pair %s %s' % (os.path.basename(fp), e))
-    notes, skipped = [], 0
     deadline = time.time() + a.seconds
     while True:
         tail.poll()
