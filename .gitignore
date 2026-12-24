@@ -11,6 +11,7 @@ proof/pumpkin/
 # horizon-plugin project outputs).
 .gradle/
 build/
+.kotlin/
 out/
 __pycache__/
 # Server runtime files (a booted server writes these into its cwd: never
