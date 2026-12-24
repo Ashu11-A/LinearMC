@@ -201,10 +201,10 @@ class Probe:
             self.cp = os.environ['PROBE_CP']
             return self.cp
         libs = next((d for d in (os.environ.get('CORE_LIBS'), os.path.join(REPO, 'proof', 'corelibs'), '/tmp/opencode/corelibs')
-                     if d and os.path.isfile(os.path.join(d, 'zstd-jni.jar'))), None)
+                     if d and os.path.isfile(os.path.join(d, 'lz4-java-1.10.1.jar'))), None)
         if libs is None:
             raise RuntimeError('no linear-core libs (set CORE_LIBS or run linear-core/build.sh once)')
-        deps = ':'.join(os.path.join(libs, j) for j in ('lz4-java.jar', 'zstd-jni.jar', 'openhft-hashing.jar', 'slf4j.jar', 'mojang-logging.jar'))
+        deps = ':'.join(os.path.join(libs, j) for j in ('lz4-java-1.10.1.jar', 'zstd-jni.jar', 'openhft-hashing.jar', 'slf4j.jar', 'mojang-logging.jar'))
         out = os.path.join(self.work, 'probe-classes')
         os.makedirs(out, exist_ok=True)
         srcs = [os.path.join(r, f) for r, _, fs in os.walk(os.path.join(REPO, 'linear-core'))

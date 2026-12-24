@@ -9,6 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import net.linear.AbstractRegionFile;
 import net.linear.BufferedLinearRegionFile;
+import net.linear.ChunkKey;
+import net.linear.ClosedRegionFileException;
 import net.linear.flush.FlushReports;
 import net.linear.io.LinearWritePath;
 import net.minecraft.world.level.ChunkPos;
@@ -28,12 +30,11 @@ import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
  * tolerant serve on read), so both wrappers store raw NBT and read legacy
  * enveloped data without migration.</p>
  */
-public class HorizonBufferedRegionFile extends RegionFile implements AbstractRegionFile {
+public class HorizonBufferedRegionFile extends RegionFile implements AbstractRegionFile, RegionReopener.Client {
 
     private final BufferedLinearRegionFile delegate;
     private final Path realPath;
-    private final Path asset;
-    private final Path assetDir;
+    private volatile RegionReopener storage;
 
     /**
      * Opens (or creates) the buffered file at {@code realPath}.
@@ -53,9 +54,30 @@ public class HorizonBufferedRegionFile extends RegionFile implements AbstractReg
             false
         );
         this.realPath = realPath;
-        this.asset = asset[0];
-        this.assetDir = asset[1];
+        // Released here, not in close(): the 26.3 super.close() takes this
+        // object's monitor, and a host reader holds that monitor while it waits
+        // for this close to end (moonrise$readData, then linear$reopen).
+        try {
+            super.close();
+        } finally {
+            Files.deleteIfExists(asset[0]);
+            Files.deleteIfExists(asset[1]);
+        }
         this.delegate = new BufferedLinearRegionFile(realPath, level);
+    }
+
+    @Override
+    public void reopenWith(final RegionReopener storage) {
+        this.storage = storage;
+    }
+
+    private RegionFile successor(final long chunk, final boolean create, final ClosedRegionFileException rejection)
+        throws IOException {
+        return RegionReopener.successorOf(this, this.storage, chunk, create, rejection);
+    }
+
+    private static ChunkPos pos(final long chunk) {
+        return new ChunkPos(ChunkKey.x(chunk), ChunkKey.z(chunk));
     }
 
     /** One temp dir holding one empty asset file (parsed harmlessly by super). */
@@ -76,7 +98,13 @@ public class HorizonBufferedRegionFile extends RegionFile implements AbstractReg
 
     @Override
     public DataInputStream getChunkDataInputStream(final long chunk) throws IOException {
-        final DataInputStream stored = this.delegate.getChunkDataInputStream(chunk);
+        final DataInputStream stored;
+        try {
+            stored = this.delegate.getChunkDataInputStream(chunk);
+        } catch (final ClosedRegionFileException evicted) {
+            final RegionFile next = this.successor(chunk, false, evicted);
+            return next == null ? null : next.getChunkDataInputStream(pos(chunk));
+        }
         if (stored == null) {
             return null;
         }
@@ -113,7 +141,13 @@ public class HorizonBufferedRegionFile extends RegionFile implements AbstractReg
 
     @Override
     public void write(final long chunk, final ByteBuffer data) throws IOException {
-        OversizeGate.writeOrReject(this.delegate, this.realPath, chunk, LinearWritePath.normalizeWritePayload(data));
+        final ByteBuffer normalized = LinearWritePath.normalizeWritePayload(data);
+        try {
+            OversizeGate.writeOrReject(this.delegate, this.realPath, chunk, normalized);
+        } catch (final ClosedRegionFileException evicted) {
+            RegionReopener.writeRaw(this.successor(chunk, true, evicted), pos(chunk), normalized);
+            return;
+        }
         this.markDirty();
     }
 
@@ -124,7 +158,15 @@ public class HorizonBufferedRegionFile extends RegionFile implements AbstractReg
 
     @Override
     public void clear(final long chunk) throws IOException {
-        this.delegate.clear(chunk);
+        try {
+            this.delegate.clear(chunk);
+        } catch (final ClosedRegionFileException evicted) {
+            final RegionFile next = this.successor(chunk, false, evicted);
+            if (next != null) {
+                next.clear(pos(chunk));
+            }
+            return;
+        }
         this.markDirty();
     }
 
@@ -161,7 +203,11 @@ public class HorizonBufferedRegionFile extends RegionFile implements AbstractReg
                     final ByteBuffer normalized = raw.length == 0
                         ? ByteBuffer.allocate(0)
                         : LinearWritePath.normalizeWritePayload(ByteBuffer.wrap(raw));
-                    OversizeGate.writeOrReject(delegate, realPath, chunk, normalized);
+                    try {
+                        OversizeGate.writeOrReject(delegate, realPath, chunk, normalized);
+                    } catch (final ClosedRegionFileException evicted) {
+                        RegionReopener.writeRaw(successor(chunk, true, evicted), pos(chunk), normalized);
+                    }
                 } finally {
                     markDirty();
                 }
@@ -171,21 +217,19 @@ public class HorizonBufferedRegionFile extends RegionFile implements AbstractReg
 
     @Override
     public void flush() throws IOException {
-        this.delegate.flush();
+        try {
+            this.delegate.flush();
+        } catch (final ClosedRegionFileException evicted) {
+            // The rejected flush waited for the eviction close: clean means saved.
+            if (this.delegate.isMarkedToSave()) {
+                throw evicted;
+            }
+        }
     }
 
     @Override
     public void close() throws IOException {
-        try {
-            this.delegate.close();
-        } finally {
-            try {
-                super.close();
-            } finally {
-                Files.deleteIfExists(this.asset);
-                Files.deleteIfExists(this.assetDir);
-            }
-        }
+        this.delegate.close();
     }
 
     @Override

@@ -10,17 +10,21 @@ import static org.junit.Assert.fail;
 
 import java.io.DataInputStream;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.junit.Test;
+import net.linear.buffered.BufferedMaster;
 import net.linear.buffered.BufferedRegionOutput;
+import net.linear.buffered.BufferedSwapFile;
 
 /**
  * Buffered-linear tier ({@code .b_linear} + {@code .b_linear.swp}):
@@ -242,6 +246,230 @@ public class BufferedLinearRegionFileTest {
         Files.write(swap, swapSnapshot);
         try (BufferedLinearRegionFile region = new BufferedLinearRegionFile(file, 6)) {
             assertArrayEquals(a, readAll(region, ChunkKey.of(4, 4)));
+        }
+    }
+
+    @Test
+    public void swapSectorWithBadPayloadHashRepairedFromMaster() throws Exception {
+        Path dir = Files.createTempDirectory("blinear-badhash");
+        Path file = master(dir, "r.0.0");
+        byte[] a = new byte[256];
+        new java.util.Random(7).nextBytes(a);
+        byte[] swapSnapshot;
+        try (BufferedLinearRegionFile region = new BufferedLinearRegionFile(file, 6)) {
+            region.write(ChunkKey.of(4, 4), ByteBuffer.wrap(a));
+            region.flush();
+            swapSnapshot = snapshotSwap(file);
+        }
+        // Random bytes are stored as LZ4 literals, so the last byte of the
+        // only sector is the last payload byte and the sector still decodes.
+        swapSnapshot[swapSnapshot.length - 1] ^= 0x01;
+        byte[] sector = java.util.Arrays.copyOfRange(swapSnapshot,
+            BufferedLinearRegionFile.SWAP_HEADER_SIZE, swapSnapshot.length);
+        BufferedMaster.decodeOuterToEnvelope(sector, 0, file);
+        Files.write(Path.of(file + ".swp"), swapSnapshot);
+        try (BufferedLinearRegionFile region = new BufferedLinearRegionFile(file, 6)) {
+            assertArrayEquals(a, readAll(region, ChunkKey.of(4, 4)));
+        }
+    }
+
+    @Test
+    public void swapNewerThanMasterSurvivesOpenAndClose() throws Exception {
+        Path dir = Files.createTempDirectory("blinear-swapahead");
+        Path file = master(dir, "r.0.0");
+        byte[] a = payload("in-master", 48);
+        byte[] b = payload("only-in-swap", 48);
+        byte[] oldMaster;
+        byte[] newerSwap;
+        try (BufferedLinearRegionFile region = new BufferedLinearRegionFile(file, 6)) {
+            region.write(ChunkKey.of(4, 4), ByteBuffer.wrap(a));
+            region.flush();
+            oldMaster = Files.readAllBytes(file);
+            region.write(ChunkKey.of(5, 5), ByteBuffer.wrap(b));
+            region.flush();
+            newerSwap = snapshotSwap(file);
+        }
+        // Crash state: the swap was synced, the master rename never happened.
+        Files.write(file, oldMaster);
+        Files.write(Path.of(file + ".swp"), newerSwap);
+        new BufferedLinearRegionFile(file, 6).close();
+        try (BufferedLinearRegionFile region = new BufferedLinearRegionFile(file, 6)) {
+            assertArrayEquals(a, readAll(region, ChunkKey.of(4, 4)));
+            assertArrayEquals(b, readAll(region, ChunkKey.of(5, 5)));
+        }
+    }
+
+    @Test
+    public void staleSwapBesideNewerMasterKeepsMaster() throws Exception {
+        Path dir = Files.createTempDirectory("blinear-staleswap");
+        Path file = master(dir, "r.0.0");
+        byte[] stale = payload("stale", 48);
+        byte[] newer = payload("newer", 48);
+        byte[] staleSwap;
+        try (BufferedLinearRegionFile region = new BufferedLinearRegionFile(file, 6)) {
+            region.write(ChunkKey.of(4, 4), ByteBuffer.wrap(stale));
+            region.flush();
+            staleSwap = snapshotSwap(file);
+        }
+        // Envelope timestamps have millisecond resolution.
+        Thread.sleep(5L);
+        try (BufferedLinearRegionFile region = new BufferedLinearRegionFile(file, 6)) {
+            region.write(ChunkKey.of(4, 4), ByteBuffer.wrap(newer));
+        }
+        Files.write(Path.of(file + ".swp"), staleSwap);
+        try (BufferedLinearRegionFile region = new BufferedLinearRegionFile(file, 6)) {
+            assertFalse("a losing swap must not report dirty", region.isMarkedToSave());
+            assertArrayEquals(newer, readAll(region, ChunkKey.of(4, 4)));
+        }
+        try (BufferedLinearRegionFile region = new BufferedLinearRegionFile(file, 6)) {
+            assertArrayEquals(newer, readAll(region, ChunkKey.of(4, 4)));
+        }
+    }
+
+    @Test
+    public void twinPayloadInSwapBeatsOlderMaster() throws Exception {
+        // Two chunks with the same bytes and millisecond; only slot 1 reached
+        // the master before the crash.
+        Path file = master(Files.createTempDirectory("blinear-twin"), "r.0.0");
+        byte[] same = envelope("same", 2L);
+        writeState(file, Map.of(1, same, 2, envelope("old", 1L)), Map.of(1, same, 2, same));
+        try (BufferedLinearRegionFile region = new BufferedLinearRegionFile(file, 6)) {
+            assertArrayEquals(payload("same", 16), readAll(region, ChunkKey.of(1, 0)));
+            assertArrayEquals(payload("same", 16), readAll(region, ChunkKey.of(2, 0)));
+        }
+    }
+
+    @Test
+    public void misplacedSwapSectorsLoseToMaster() throws Exception {
+        // Old compaction crash: the table points slots 0 and 5 at each other's sector.
+        Path file = master(Files.createTempDirectory("blinear-misplaced"), "r.0.0");
+        byte[] zero = envelope("zero", 1L);
+        byte[] five = envelope("five", 1L);
+        writeState(file, Map.of(0, zero, 5, five), Map.of(0, five, 5, zero));
+        try (BufferedLinearRegionFile region = new BufferedLinearRegionFile(file, 6)) {
+            assertArrayEquals(payload("zero", 16), readAll(region, ChunkKey.of(0, 0)));
+            assertArrayEquals(payload("five", 16), readAll(region, ChunkKey.of(5, 0)));
+        }
+    }
+
+    private static byte[] envelope(String seed, long timestampMs) {
+        return BufferedMaster.encodeInner(payload(seed, 16), timestampMs, BufferedLinearRegionFile.DEFAULT_SEED);
+    }
+
+    /** Writes a master and a swap holding the given envelopes by slot. */
+    private static void writeState(Path file, Map<Integer, byte[]> master, Map<Integer, byte[]> swap)
+            throws Exception {
+        try (java.io.OutputStream out = Files.newOutputStream(file)) {
+            out.write(ByteBuffer.allocate(BufferedLinearRegionFile.MASTER_HEADER_SIZE)
+                .putLong(BufferedLinearRegionFile.MASTER_SUPERBLOCK).put(BufferedLinearRegionFile.MASTER_VERSION)
+                .putLong(1L).put((byte) 6).array());
+            try (java.io.DataOutputStream frame =
+                    new java.io.DataOutputStream(new com.github.luben.zstd.ZstdOutputStream(out, 6))) {
+                for (int i = 0; i < 1024; i++) {
+                    byte[] envelope = master.getOrDefault(i, new byte[0]);
+                    frame.writeInt(envelope.length);
+                    frame.write(envelope);
+                }
+            }
+        }
+        long[] offset = new long[1024];
+        long[] length = new long[1024];
+        boolean[] live = new boolean[1024];
+        long end = BufferedLinearRegionFile.SWAP_HEADER_SIZE;
+        java.io.ByteArrayOutputStream sectors = new java.io.ByteArrayOutputStream();
+        for (Map.Entry<Integer, byte[]> e : swap.entrySet()) {
+            byte[] outer = BufferedMaster.lz4Outer(e.getValue());
+            offset[e.getKey()] = end;
+            length[e.getKey()] = outer.length;
+            live[e.getKey()] = true;
+            sectors.write(outer);
+            end += outer.length;
+        }
+        try (java.io.OutputStream out = Files.newOutputStream(Path.of(file + ".swp"))) {
+            out.write(BufferedSwapFile.encodeSwapHeader(end, BufferedLinearRegionFile.DEFAULT_SEED,
+                offset, length, live).array());
+            sectors.writeTo(out);
+        }
+    }
+
+    @Test
+    public void compactedSwapKeepsChunksInPlaceBeforeTheNextHeaderWrite() throws Exception {
+        Path dir = Files.createTempDirectory("blinear-compactwindow");
+        Path file = master(dir, "r.0.0");
+        java.util.Random random = new java.util.Random(42);
+        byte[] first = new byte[200];
+        byte[] second = new byte[200];
+        byte[] big = new byte[2 * 1024 * 1024];
+        random.nextBytes(first);
+        random.nextBytes(second);
+        random.nextBytes(big);
+        Path crashSwap = dir.resolve("crash.swp");
+        try (BufferedLinearRegionFile region = new BufferedLinearRegionFile(file, 6)) {
+            // Slot 5 is stored before slot 0, so compaction swaps their places.
+            region.write(ChunkKey.of(5, 0), ByteBuffer.wrap(first));
+            region.write(ChunkKey.of(0, 0), ByteBuffer.wrap(second));
+            region.write(ChunkKey.of(9, 0), ByteBuffer.wrap(big));
+            region.clear(ChunkKey.of(9, 0));
+            // Compaction closes the old channel right after the rename: copy
+            // the swap a crash at that point would leave behind.
+            java.lang.reflect.Field channel = BufferedLinearRegionFile.class.getDeclaredField("swapChannel");
+            channel.setAccessible(true);
+            channel.set(region, new CloseHookChannel((FileChannel) channel.get(region),
+                () -> Files.copy(Path.of(file + ".swp"), crashSwap)));
+            region.flush();
+            assertEquals(1, region.linear$compactCount());
+        }
+        Files.delete(file);
+        Files.move(crashSwap, Path.of(file + ".swp"));
+        try (BufferedLinearRegionFile region = new BufferedLinearRegionFile(file, 6)) {
+            assertArrayEquals(first, readAll(region, ChunkKey.of(5, 0)));
+            assertArrayEquals(second, readAll(region, ChunkKey.of(0, 0)));
+        }
+    }
+
+    private interface IoAction {
+        void run() throws java.io.IOException;
+    }
+
+    /** Runs an action when the wrapped channel closes. */
+    private static final class CloseHookChannel extends FileChannel {
+        private final FileChannel inner;
+        private final IoAction onClose;
+
+        CloseHookChannel(FileChannel inner, IoAction onClose) {
+            this.inner = inner;
+            this.onClose = onClose;
+        }
+
+        @Override public int read(ByteBuffer dst) throws java.io.IOException { return inner.read(dst); }
+        @Override public long read(ByteBuffer[] d, int o, int l) throws java.io.IOException { return inner.read(d, o, l); }
+        @Override public int write(ByteBuffer src) throws java.io.IOException { return inner.write(src); }
+        @Override public long write(ByteBuffer[] s, int o, int l) throws java.io.IOException { return inner.write(s, o, l); }
+        @Override public long position() throws java.io.IOException { return inner.position(); }
+        @Override public FileChannel position(long p) throws java.io.IOException { inner.position(p); return this; }
+        @Override public long size() throws java.io.IOException { return inner.size(); }
+        @Override public FileChannel truncate(long s) throws java.io.IOException { inner.truncate(s); return this; }
+        @Override public void force(boolean meta) throws java.io.IOException { inner.force(meta); }
+        @Override public long transferTo(long p, long c, java.nio.channels.WritableByteChannel t)
+            throws java.io.IOException { return inner.transferTo(p, c, t); }
+        @Override public long transferFrom(java.nio.channels.ReadableByteChannel s, long p, long c)
+            throws java.io.IOException { return inner.transferFrom(s, p, c); }
+        @Override public int read(ByteBuffer dst, long p) throws java.io.IOException { return inner.read(dst, p); }
+        @Override public int write(ByteBuffer src, long p) throws java.io.IOException { return inner.write(src, p); }
+        @Override public java.nio.MappedByteBuffer map(MapMode m, long p, long s) throws java.io.IOException {
+            return inner.map(m, p, s);
+        }
+        @Override public java.nio.channels.FileLock lock(long p, long s, boolean shared) throws java.io.IOException {
+            return inner.lock(p, s, shared);
+        }
+        @Override public java.nio.channels.FileLock tryLock(long p, long s, boolean shared) throws java.io.IOException {
+            return inner.tryLock(p, s, shared);
+        }
+
+        @Override
+        protected void implCloseChannel() throws java.io.IOException {
+            onClose.run();
+            inner.close();
         }
     }
 

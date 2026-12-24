@@ -3,6 +3,7 @@ package io.linearmc.horizon.mixins;
 import io.linearmc.horizon.DeferredRegionCloses;
 import io.linearmc.horizon.HorizonSeams;
 import io.linearmc.horizon.LinearFormatPolicy;
+import io.linearmc.horizon.RegionReopener;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -14,6 +15,7 @@ import net.linear.config.LinearFileConfig;
 import net.linear.flush.FlushReports;
 import net.linear.probe.LinearStorageProbe;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.storage.RegionFile;
 import net.minecraft.world.level.chunk.storage.RegionFileStorage;
 import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
@@ -36,7 +38,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * {@link LinearFileConfig} (sysprop, runtime reverse override, per-world, global).
  */
 @Mixin(RegionFileStorage.class)
-public abstract class RegionFileStorageMixin {
+public abstract class RegionFileStorageMixin implements RegionReopener {
 
     private static final Logger LINEAR$LOG = LoggerFactory.getLogger("LinearMC");
 
@@ -45,6 +47,14 @@ public abstract class RegionFileStorageMixin {
 
     @Shadow
     private static int REGION_SHIFT;
+
+    @Shadow
+    private RegionFile getRegionFile(final ChunkPos pos, final boolean flag) throws IOException {
+        throw new AssertionError();
+    }
+
+    @Shadow
+    public abstract RegionFile moonrise$getRegionFileIfExists(int chunkX, int chunkZ) throws IOException;
 
     /**
      * @author LinearMC
@@ -77,6 +87,10 @@ public abstract class RegionFileStorageMixin {
     )
     private String linear$existingFirstName(final int chunkX, final int chunkZ) throws IOException {
         final RegionFileFormat configured = this.linear$format();
+        // An evicted region that is still closing may have no file yet: wait, or
+        // the host takes it for absent and remembers it as non-existing.
+        DeferredRegionCloses.awaitPending(this.folder.resolve(LinearStorageProbe.fileNameFor(
+            chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT, configured)));
         // Recorded before the host's exists check: a live convert never deletes
         // this .mca, and a region converted away resolves to its new file.
         final String name = LinearStorageProbe.hostOpening(this.folder.resolve(LinearStorageProbe.resolveFileName(
@@ -109,7 +123,33 @@ public abstract class RegionFileStorageMixin {
             this.linear$guardSymlink(path, configured);
         }
         // Host open of the final path (fork factory parity).
-        return HorizonSeams.openRegion(info, LinearStorageProbe.hostOpening(path), openFolder, sync);
+        final RegionFile opened = HorizonSeams.openRegion(info, LinearStorageProbe.hostOpening(path), openFolder, sync);
+        if (opened instanceof RegionReopener.Client linear) {
+            linear.reopenWith(this);
+        }
+        return opened;
+    }
+
+    /** Second lookup for a wrapper that was evicted while a host method still used it. */
+    @Override
+    public RegionFile linear$reopen(final int chunkX, final int chunkZ, final boolean create) throws IOException {
+        try {
+            RegionFile region = this.moonrise$getRegionFileIfExists(chunkX, chunkZ);
+            if (region == null && create) {
+                // The flag means "create" on 26.3 and "existing only" on 26.1.2 and 26.2,
+                // where true returns null for a missing region.
+                final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
+                region = this.getRegionFile(pos, true);
+                if (region == null) {
+                    region = this.getRegionFile(pos, false);
+                }
+            }
+            return region;
+        } finally {
+            if (!Thread.holdsLock(this)) {
+                DeferredRegionCloses.drain();
+            }
+        }
     }
 
     /** Broken linear symlink: halt the server, then fail (fork parity). */

@@ -390,6 +390,28 @@ public class MixinDescriptorsTest {
                 problems.add("@Shadow target missing in this bundle: " + name);
             }
         }
+        // Shadowed methods: exact signature match (name + params + return).
+        final Matcher shadowMethods = Pattern.compile(
+            "@Shadow\\s+(?:@Final\\s+)?(?:private|protected|public)?\\s*(?:abstract\\s+)?([\\w$.]+)\\s+([\\w$]+)\\s*\\(([^)]*)\\)",
+            Pattern.DOTALL).matcher(source);
+        while (shadowMethods.find()) {
+            final Class<?> wantReturn = resolve(shadowMethods.group(1), imports);
+            final String name = shadowMethods.group(2);
+            final Class<?>[] wantParams = resolveParams(shadowMethods.group(3), imports, problems, name);
+            if (wantReturn == null) {
+                problems.add("unresolvable @Shadow return type: " + shadowMethods.group(1) + " " + name);
+            }
+            if (wantReturn == null || wantParams == null) {
+                continue;
+            }
+            try {
+                if (!target.getDeclaredMethod(name, wantParams).getReturnType().equals(wantReturn)) {
+                    problems.add("@Shadow return drift: " + name);
+                }
+            } catch (final NoSuchMethodException missing) {
+                problems.add("@Shadow method missing in this bundle: " + name);
+            }
+        }
         // Overwrites: exact signature match (name + params + return + static).
         final Matcher overwrites = Pattern.compile(
             "@Overwrite\\s+(?:private|protected|public)?\\s*(static\\s+)?([\\w$.]+)\\s+(\\w+)\\s*\\(([^)]*)\\)",

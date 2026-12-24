@@ -8,6 +8,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import net.linear.convert.scan.CandidateScanner;
 import net.linear.AbstractRegionFile;
 import net.linear.BufferedLinearRegionFile;
@@ -153,6 +154,61 @@ public final class ConversionValidator {
                     throw new IOException("Target chunk " + pos + " has empty payload (torn write?)");
                 }
             }
+        }
+    }
+
+    /**
+     * Throws unless {@code shadow} opens and every chunk it lists can be read.
+     * A {@code .b_linear} without a master (only its {@code .swp} exists) must
+     * hold at least one verified chunk.
+     */
+    public static void checkShadowReadable(Path shadow) throws IOException {
+        boolean swapOnly = !Files.exists(shadow);
+        if (shadow.getFileName().toString().endsWith(RegionFileFormat.ANVIL_EXTENSION)) {
+            if (Files.size(shadow) < MIN_ANVIL_SIZE) {
+                throw new IOException("Anvil file too small: " + shadow);
+            }
+        } else if (!swapOnly) {
+            checkHeaderSanity(shadow);
+        }
+        CandidateScanner.RegionName coords =
+            CandidateScanner.parseRegionName(shadow.getFileName().toString());
+        try (AbstractRegionFile file = LinearRegionConverter.openProbed(shadow, shadow.getParent(),
+            RegionFileFormat.DEFAULT_COMPRESSION_LEVEL)) {
+            verifyTargetPayloads(file, coords.x(), coords.z());
+            if (swapOnly && countChunks(file, coords.x(), coords.z()) == 0) {
+                throw new IOException("No verified chunk in the swap of " + shadow);
+            }
+        }
+    }
+
+    /** True when every chunk in {@code shadow} has a byte-equal decompressed payload in {@code source}. */
+    public static boolean isShadowRedundant(Path source, Path shadow) throws IOException {
+        CandidateScanner.RegionName coords =
+            CandidateScanner.parseRegionName(source.getFileName().toString());
+        try (AbstractRegionFile src = LinearRegionConverter.openProbed(source, source.getParent(),
+                RegionFileFormat.DEFAULT_COMPRESSION_LEVEL);
+             AbstractRegionFile dst = LinearRegionConverter.openProbed(shadow, shadow.getParent(),
+                RegionFileFormat.DEFAULT_COMPRESSION_LEVEL)) {
+            for (int lx = 0; lx < 32; lx++) {
+                for (int lz = 0; lz < 32; lz++) {
+                    long pos = ChunkKey.of(coords.x() * 32 + lx, coords.z() * 32 + lz);
+                    if (dst.hasChunk(pos) && (!src.hasChunk(pos)
+                            || !Arrays.equals(readPayload(src, pos), readPayload(dst, pos)))) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static byte[] readPayload(AbstractRegionFile file, long pos) throws IOException {
+        try (DataInputStream in = file.getChunkDataInputStream(pos)) {
+            if (in == null) {
+                throw new IOException("Chunk " + pos + " has no readable payload");
+            }
+            return in.readAllBytes();
         }
     }
 

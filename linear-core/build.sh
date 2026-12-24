@@ -57,9 +57,11 @@ resolve_jar() { # $1 = dest name, $2.. = candidate paths/URLs (URLs start with h
   return 1
 }
 GRADLE_MOD="$HOME/.gradle/caches/modules-2/files-2.1"
-resolve_jar lz4-java.jar \
-  "$GRADLE_MOD/org.lz4/lz4-java/1.8.0/"*/lz4-java-1.8.0.jar \
-  "https://repo1.maven.org/maven2/org/lz4/lz4-java/1.8.0/lz4-java-1.8.0.jar" || fail=1
+# Versioned name: the cache is sticky, so a plain name would keep an old copy.
+LZ4_JAR=lz4-java-1.10.1.jar
+resolve_jar "$LZ4_JAR" \
+  "$GRADLE_MOD/at.yawk.lz4/lz4-java/1.10.1/"*/lz4-java-1.10.1.jar \
+  "https://repo1.maven.org/maven2/at/yawk/lz4/lz4-java/1.10.1/lz4-java-1.10.1.jar" || fail=1
 resolve_jar zstd-jni.jar \
   "https://repo1.maven.org/maven2/com/github/luben/zstd-jni/1.5.6-8/zstd-jni-1.5.6-8.jar" || fail=1
 resolve_jar openhft-hashing.jar \
@@ -75,7 +77,7 @@ resolve_jar slf4j.jar \
 resolve_jar mojang-logging.jar \
   "$GRADLE_MOD/com.mojang/logging/1.6.11/"*/logging-1.6.11.jar \
   "https://libraries.minecraft.net/com/mojang/logging/1.6.11/logging-1.6.11.jar" || fail=1
-CP_DEPS="$LIBS/lz4-java.jar:$LIBS/zstd-jni.jar:$LIBS/openhft-hashing.jar:$LIBS/slf4j.jar:$LIBS/mojang-logging.jar"
+CP_DEPS="$LIBS/$LZ4_JAR:$LIBS/zstd-jni.jar:$LIBS/openhft-hashing.jar:$LIBS/slf4j.jar:$LIBS/mojang-logging.jar"
 echo "--- javac NMS-free module sources (single invocation) ---"
 OUT="$(mktemp -d /tmp/linearmc-core-classes.XXXXXX)"
 if [ -n "$SRC_FILES" ]; then

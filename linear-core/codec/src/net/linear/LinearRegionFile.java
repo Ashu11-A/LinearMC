@@ -9,9 +9,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayDeque;
+import java.util.Collection;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.LongAccumulator;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import net.jpountz.lz4.LZ4Factory;
 import net.linear.config.LinearFileConfig;
@@ -33,6 +39,7 @@ import net.linear.io.DirectoryFsync;
 import net.linear.io.LinearDirect;
 import net.linear.io.LinearDirectStreams;
 import net.linear.probe.LinearBucketGrid;
+import net.linear.probe.LinearStorageProbe;
 
 /**
  * Xymb Linear region file (V1/V2/V3 reader, configurable V1/V2/V3 writer) for the Linear Folia fork.
@@ -181,6 +188,10 @@ public final class LinearRegionFile implements AbstractRegionFile {
 
     private volatile boolean dirty;
     private volatile boolean closed;
+    /** Reads that still decompress a slot outside {@code slotLock}. Guarded by slotLock. */
+    private int activeReads;
+    /** Signalled when {@link #activeReads} drops to zero. */
+    private final Condition readsDone = this.slotLock.newCondition();
 
     /** On-disk implementation this file writes (read accepts V1/V2/V3 regardless). */
     private final LinearImplementation writeImplementation;
@@ -290,7 +301,7 @@ public final class LinearRegionFile implements AbstractRegionFile {
     }
 
     /** Shared by LINEAR and B_LINEAR (master file): see {@link #quarantineEmpty()}. */
-    static void quarantineEmptyFile(final Path file, final Path parentDir) throws IOException {
+    public static void quarantineEmptyFile(final Path file, final Path parentDir) throws IOException {
         final Path target = file.resolveSibling(file.getFileName() + ".corrupt-" + System.currentTimeMillis());
         Files.move(file, target, StandardCopyOption.ATOMIC_MOVE);
         DirectoryFsync.syncQuietly(parentDir);
@@ -341,6 +352,81 @@ public final class LinearRegionFile implements AbstractRegionFile {
         } finally {
             deleteQuietly(tmp);
         }
+    }
+
+    /**
+     * Moves an unreadable region file to the conflicts folder so a conversion
+     * can write a new file in its place. Its {@code .swp} and, for an
+     * {@code .mca}, the {@code c.<x>.<z>.mcc} files of its chunks move with it,
+     * named {@code <new name>.swp} and {@code <new name>.c.<x>.<z>.mcc}. Same
+     * naming as {@link #preserveConflictCopyOf}, plus {@code -<n>} when a name
+     * is taken: nothing already in the folder is overwritten. When a move
+     * fails, every file goes back to where it was; a file that cannot go back
+     * is reported as a suppressed exception of the one thrown.
+     *
+     * @return the new path of the region file
+     */
+    public static Path linear$moveToConflicts(final Path file) throws IOException {
+        final Path parentDir = file.toAbsolutePath().getParent();
+        final Path folder = CONFLICTS_FOLDER_RESOLVER.apply(file);
+        final String name = file.getFileName() + ".conflict-" + Files.getLastModifiedTime(file).toMillis()
+            + "-" + Files.size(file);
+        // Suffix of each moved file, region file last.
+        final Map<Path, String> parts = new LinkedHashMap<>();
+        final Path swap = file.resolveSibling(file.getFileName() + ".swp");
+        if (Files.exists(swap)) {
+            parts.put(swap, ".swp");
+        }
+        final int[] region = LinearStorageProbe.parseRegionCoords(file.getFileName().toString());
+        if (region != null && file.getFileName().toString().endsWith(RegionFileFormat.ANVIL_EXTENSION)) {
+            for (int i = 0; i < 1024; i++) {
+                final String external = "c." + (region[0] * 32 + (i & 31)) + "." + (region[1] * 32 + (i >> 5)) + ".mcc";
+                if (Files.exists(file.resolveSibling(external))) {
+                    parts.put(file.resolveSibling(external), "." + external);
+                }
+            }
+        }
+        parts.put(file, "");
+        Files.createDirectories(folder);
+        // A failed open may already have copied (and counted) this same file.
+        final boolean alreadyCounted = Files.exists(folder.resolve(name));
+        String base = name;
+        for (int n = 1; anyExists(folder, base, parts.values()); n++) {
+            base = name + "-" + n;
+        }
+        final Deque<Path> moved = new ArrayDeque<>();
+        try {
+            for (final Map.Entry<Path, String> part : parts.entrySet()) {
+                Files.move(part.getKey(), folder.resolve(base + part.getValue()));
+                moved.push(part.getKey());
+            }
+        } catch (final IOException | RuntimeException moveFailed) {
+            for (final Path original : moved) {
+                try {
+                    Files.move(folder.resolve(base + parts.get(original)), original);
+                } catch (final IOException | RuntimeException rollbackFailed) {
+                    moveFailed.addSuppressed(rollbackFailed);
+                }
+            }
+            throw moveFailed;
+        }
+        DirectoryFsync.syncQuietly(folder);
+        DirectoryFsync.syncQuietly(parentDir);
+        final Path target = folder.resolve(base);
+        LOGGER.error("Region file {} is unreadable. Moved it to {} ({} file(s)).", file, target, parts.size());
+        if (!alreadyCounted) {
+            recordConflict(parentDir);
+        }
+        return target;
+    }
+
+    private static boolean anyExists(final Path folder, final String base, final Collection<String> suffixes) {
+        for (final String suffix : suffixes) {
+            if (Files.exists(folder.resolve(base + suffix))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void recordConflict(final Path parentDir) {
@@ -447,22 +533,26 @@ public final class LinearRegionFile implements AbstractRegionFile {
         // Linear: read timing, recorded AFTER unlock/exit.
         final long startNanos = System.nanoTime();
         try {
-        ensureOpen();
-                final int index = slotIndex(chunk);
+        final int index = slotIndex(chunk);
 
         final ByteBuffer src;
         final int size;
         this.slotLock.lock();
         try {
+            // Under the lock: close() empties the slots, so a later check
+            // would report a stored chunk as absent.
+            ensureOpen();
             src = this.compressed[index];
             size = this.uncompressedSize[index];
+            if (src == null || size <= 0) {
+                return null;
+            }
+            this.activeReads++;
         } finally {
             this.slotLock.unlock();
         }
-        if (src == null || size <= 0) {
-            return null;
-        }
 
+        try {
         final ByteBuffer out = ByteBuffer.allocateDirect(size);
         LinearDirect.recordAlloc(size);
         try {
@@ -491,6 +581,9 @@ public final class LinearRegionFile implements AbstractRegionFile {
             throw failed;
         }
             return new DataInputStream(LinearDirect.wrapOwned(out));
+        } finally {
+            this.endRead();
+        }
         } finally {
             final long micros = (System.nanoTime() - startNanos) / 1000L;
             this.readCount.increment();
@@ -600,11 +693,11 @@ public final class LinearRegionFile implements AbstractRegionFile {
     /** Returns true if the chunk slot holds a payload. Fail-fast when closed. */
     @Override
     public boolean hasChunk(final long chunk) {
-        if (this.closed) {
-            throw new IllegalStateException("LinearRegionFile is closed: " + this.file);
-        }
-                this.slotLock.lock();
+        this.slotLock.lock();
         try {
+            if (this.closed) {
+                throw new IllegalStateException("LinearRegionFile is closed: " + this.file);
+            }
             return this.uncompressedSize[slotIndex(chunk)] > 0;
         } finally {
             this.slotLock.unlock();
@@ -626,11 +719,18 @@ public final class LinearRegionFile implements AbstractRegionFile {
      * Persists dirty state via tmp-file + fsync + atomic move (with a
      * non-atomic fallback). No-op when clean. On failure the dirty flag is
      * re-armed (RAM remains the truth) and the exception propagates.
+     * A flush that races {@link #close()} waits for it and then throws; when
+     * {@link #isMarkedToSave()} is false after that, the close saved everything.
      */
     @Override
     public void flush() throws IOException {
-        ensureOpen();
-        this.doFlush();
+        this.flushGuard.lock();
+        try {
+            ensureOpen();
+            this.doFlush();
+        } finally {
+            this.flushGuard.unlock();
+        }
     }
 
     /**
@@ -680,9 +780,25 @@ public final class LinearRegionFile implements AbstractRegionFile {
     /**
      * Flushes dirty state (if any) and closes. No threads are involved, so
      * close only does file IO when there is unsaved work.
+     *
+     * <p>{@code flushGuard} is held from before {@code closed} is set until the
+     * drain ends, so a thread that sees the file closed and takes the guard
+     * finds the drain finished. A write either stores its chunk before
+     * {@code closed} is set, and the drain persists it, or is rejected with
+     * {@link ClosedRegionFileException}.</p>
      */
     @Override
     public void close() throws IOException {
+        this.flushGuard.lock();
+        try {
+            this.drainAndClose();
+        } finally {
+            this.flushGuard.unlock();
+        }
+    }
+
+    /** Caller holds {@code flushGuard}. */
+    private void drainAndClose() throws IOException {
         this.slotLock.lock();
         try {
             if (this.closed) {
@@ -758,15 +874,16 @@ public final class LinearRegionFile implements AbstractRegionFile {
      * flush snapshot can reference these buffers afterwards). Failed closes
      * keep the buffers so a retry still has the data.
      *
-     * <p>Precondition: no concurrent reads. Reads copy slot views under
-     * {@code slotLock} but decompress outside it, so a read straddling this
-     * call would touch freed memory. Owners must close regions quiescently
-     * (unload excludes in-flight reads), the same lifecycle the storage
-     * layer already guarantees for file replacement.
+     * <p>Reads take slot views under {@code slotLock} but decompress outside
+     * it, so this waits for the reads already past {@link #ensureOpen} (one
+     * chunk decompression each; they need no other lock).
      */
     private void freeRetained() {
         this.slotLock.lock();
         try {
+            while (this.activeReads > 0) {
+                this.readsDone.awaitUninterruptibly();
+            }
             for (int i = 0; i < SLOTS; i++) {
                 // Only the root is releasable; the view shares its memory and
                 // dies with it. Heap views (tests) and absent slots no-op.
@@ -774,6 +891,17 @@ public final class LinearRegionFile implements AbstractRegionFile {
                 this.packedRoots[i] = null;
                 this.compressed[i] = null;
                 this.uncompressedSize[i] = 0;
+            }
+        } finally {
+            this.slotLock.unlock();
+        }
+    }
+
+    private void endRead() {
+        this.slotLock.lock();
+        try {
+            if (--this.activeReads == 0) {
+                this.readsDone.signalAll();
             }
         } finally {
             this.slotLock.unlock();
@@ -1080,7 +1208,7 @@ public final class LinearRegionFile implements AbstractRegionFile {
 
     private void ensureOpen() throws IOException {
         if (this.closed) {
-            throw new IOException("LinearRegionFile is closed: " + this.file);
+            throw new ClosedRegionFileException("LinearRegionFile is closed: " + this.file);
         }
     }
 

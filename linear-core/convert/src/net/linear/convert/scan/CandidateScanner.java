@@ -5,6 +5,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -13,7 +14,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.linear.AbstractRegionFile;
 import net.linear.LinearRegionConverter;
+import net.linear.LinearRegionFile;
 import net.linear.RegionFileFormat;
+import net.linear.convert.validate.ConversionValidator;
 import net.linear.versions.RegionFormatDetector;
 
 /**
@@ -130,6 +133,71 @@ public final class CandidateScanner {
     }
 
     /**
+     * Frees the target path from a shadow that failed pair validation, beside
+     * a readable source. An unreadable shadow moves to the conflicts folder. A
+     * readable one is deleted only when the source holds a byte-equal copy of
+     * every chunk in it.
+     *
+     * @return {@code null} when the source can be queued, else why both files were kept
+     */
+    private static String clearShadow(Path source, Path shadow) {
+        Path swap = shadow.resolveSibling(shadow.getFileName() + ".swp");
+        Path present = Files.exists(shadow) ? shadow : swap;
+        try {
+            ConversionValidator.checkShadowReadable(shadow);
+        } catch (Exception unreadable) {
+            try {
+                Path moved = LinearRegionFile.linear$moveToConflicts(present);
+                LOGGER.warning("Linear conversion: unreadable shadow moved to " + moved + " ("
+                    + unreadable.getMessage() + "); requeueing " + source.getFileName());
+                return null;
+            } catch (IOException | RuntimeException moveFail) {
+                String outcome = moveFail.getSuppressed().length == 0
+                    ? "both files left untouched for inspection"
+                    : "the source is untouched, but some files of the shadow stayed in the conflicts folder: "
+                        + Arrays.toString(moveFail.getSuppressed());
+                LOGGER.severe("Linear conversion: cannot move unreadable shadow: source=" + source
+                    + " shadow=" + present + "; " + outcome);
+                return "cannot move unreadable shadow " + present + " to the conflicts folder: "
+                    + moveFail.getMessage() + "; " + outcome;
+            }
+        }
+        try {
+            if (!ConversionValidator.isShadowRedundant(source, shadow)) {
+                LOGGER.severe("Linear conversion: shadow with unique chunks left untouched: source=" + source
+                    + " shadow=" + present);
+                return "readable shadow " + present.getFileName() + " holds chunks that are missing from the"
+                    + " source or differ from it;"
+                    + " both files left untouched for operator comparison";
+            }
+        } catch (Exception compareFail) {
+            LOGGER.severe("Linear conversion: shadow pair could not be compared, left untouched: source="
+                + source + " shadow=" + present);
+            return "cannot compare chunks of " + present.getFileName() + " with the source: " + compareFail.getMessage()
+                + "; both files left untouched for operator comparison";
+        }
+        try {
+            Files.deleteIfExists(shadow);
+            Files.deleteIfExists(swap);
+        } catch (IOException deleteFail) {
+            return "cannot remove redundant shadow " + present + ": " + deleteFail.getMessage();
+        }
+        LOGGER.info("Linear conversion: removed redundant shadow " + present.getFileName()
+            + "; requeueing " + source.getFileName());
+        return null;
+    }
+
+    /**
+     * {@link #clearShadow} for a {@code .b_linear} target that exists only as
+     * its {@code .swp} (a crash before the first master write).
+     */
+    private static String clearOrphanSwap(Path source, Path target) {
+        boolean orphan = target.getFileName().toString().endsWith(RegionFileFormat.B_LINEAR_EXTENSION)
+            && Files.isRegularFile(target.resolveSibling(target.getFileName() + ".swp"));
+        return orphan ? clearShadow(source, target) : null;
+    }
+
+    /**
      * Reverse crash-resume step (b): collect {@code .linear} candidates and
      * resolve shadow pairs.
      *
@@ -141,8 +209,8 @@ public final class CandidateScanner {
      * either side redundant. Valid-shadow pairs escalate to FAILED /
      * protection with NEITHER side deleted; the operator compares chunk
      * contents before touching either file. An INVALID shadow beside a
-     * readable linear source is an orphan: drop the bad {@code .mca} and
-     * requeue the {@code .linear} for a full convert (escalating instead when
+     * readable linear source goes through {@link #clearShadow} and the
+     * {@code .linear} requeues for a full convert (escalating instead when
      * the linear source itself is unreadable, so a corrupt source is never
      * destroyed — FAILED, both kept). Linear-only files queue for a full
      * convert; {@code .mca}-only files are already anvil and report SKIPPED.</p>
@@ -261,15 +329,10 @@ public final class CandidateScanner {
                 LOGGER.severe("Linear reverse conversion: shadow pair with corrupt source left untouched: " + source);
                 continue;
             }
-            try {
-                Files.deleteIfExists(shadow);
-                LOGGER.info("Linear reverse conversion: removed invalid anvil shadow " + shadow.getFileName()
-                    + "; requeueing " + source.getFileName());
-            } catch (IOException deleteFail) {
+            String kept = clearShadow(source, shadow);
+            if (kept != null) {
                 preDone.add(new LinearRegionConverter.FileResult(source, shadow,
-                    LinearRegionConverter.Status.FAILED,
-                    "reverse shadow pair: cannot remove invalid orphan target " + shadow + ": "
-                    + deleteFail.getMessage()));
+                    LinearRegionConverter.Status.FAILED, "reverse shadow pair: " + kept));
                 continue;
             }
             out.add(source);
@@ -293,8 +356,8 @@ public final class CandidateScanner {
      * <p>Shadow policy: the live dual-read prefers {@code .mca}, so a
      * {@code .mca + .linear} pair with the same coordinates can only be a crash
      * remnant (live conversion deletes sources post-validation) or operator
-     * action. A {@code .linear} shadow that FAILS validation is an orphan:
-     * delete it and requeue the {@code .mca} for conversion (escalating instead
+     * action. A {@code .linear} shadow that FAILS validation goes through
+     * {@link #clearShadow} and the {@code .mca} requeues (escalating instead
      * when the source itself is unreadable, so a corrupt source is never
      * destroyed). A shadow that VALIDATES is NEVER auto-deleted: after a
      * one-way downgrade both sides can hold unique chunks at equal counts, and
@@ -317,8 +380,8 @@ public final class CandidateScanner {
      * file beside a convertible source is suspect. A pair that VALIDATES is
      * NEVER auto-deleted (one-way caveat: unique chunks can hide on both
      * sides at equal counts); it escalates to FAILED with NEITHER side
-     * deleted. An INVALID shadow beside a readable source is an orphan: drop
-     * the bad target and requeue the source (escalating instead when the
+     * deleted. An INVALID shadow beside a readable source goes through
+     * {@link #clearShadow} and the source requeues (escalating instead when the
      * source itself is unreadable). Target-only files report SKIPPED.</p>
      */
     public static List<Path> collectForwardCandidates(Path regionFolder, LinearRegionConverter.Listener events,
@@ -410,6 +473,12 @@ public final class CandidateScanner {
                         "loaded or recently written, re-run to finish"));
                     continue;
                 }
+                String kept = clearOrphanSwap(source, target);
+                if (kept != null) {
+                    preFailures.add(new LinearRegionConverter.FileResult(source, target,
+                        LinearRegionConverter.Status.FAILED, "shadow pair: " + kept));
+                    continue;
+                }
                 out.add(source);
                 continue;
             }
@@ -439,7 +508,7 @@ public final class CandidateScanner {
                     + source + " shadow=" + shadow);
                 continue;
             }
-            // Orphan target is invalid: drop it and requeue the source.
+            // Target is invalid: clear it and requeue the source.
             // If the source itself is corrupt, conversion attempts will fail
             // 3x and enter protection there (nothing deleted meanwhile).
             // Startup gate (FR3/FR7): a VALID Pumpkin (.linear wire-2 bucketed) shadow is
@@ -449,7 +518,7 @@ public final class CandidateScanner {
             // hold unique chunks (one-way caveat) that only an explicit --from/--to
             // job may touch. Escalate with both kept instead. Corrupt/ambiguous
             // shadows keep the legacy orphan path (a 10-byte torn header was never a
-            // valid Pumpkin file and is safe to drop when the source is readable).
+            // valid Pumpkin file and is safe to move aside when the source is readable).
             try {
                 String shadowName = shadow.getFileName().toString();
                 if (shadowName.endsWith(RegionFileFormat.LINEAR_EXTENSION)) {
@@ -510,15 +579,10 @@ public final class CandidateScanner {
                 LOGGER.severe("Linear conversion: shadow pair with corrupt source left untouched: " + source);
                 continue;
             }
-            try {
-                Files.deleteIfExists(shadow);
-                Files.deleteIfExists(shadow.resolveSibling(shadow.getFileName() + ".swp"));
-                LOGGER.info("Linear conversion: removed invalid shadow " + shadow.getFileName()
-                    + "; requeueing " + source.getFileName());
-            } catch (IOException deleteFail) {
+            String kept = clearShadow(source, shadow);
+            if (kept != null) {
                 preFailures.add(new LinearRegionConverter.FileResult(source, target,
-                    LinearRegionConverter.Status.FAILED,
-                    "shadow pair: cannot remove invalid orphan target " + shadow + ": " + deleteFail.getMessage()));
+                    LinearRegionConverter.Status.FAILED, "shadow pair: " + kept));
                 continue;
             }
             out.add(source);
@@ -552,7 +616,7 @@ public final class CandidateScanner {
      * path per FR7, different source extension) escalates to FAILED with both
      * files kept, never deleted, never silently overwritten. Valid shadows of
      * the SAME layout follow the legacy valid-shadow escalation; invalid
-     * shadows of the same layout follow the legacy orphan-delete + requeue
+     * shadows of the same layout follow {@link #clearShadow} + requeue
      * (except {@code .linear} shadows, which are never auto-deleted).
      * Pumpkin shadows are NEVER deleted (startup auto-conversion must not
      * rewrite Pumpkin files): a Pumpkin shadow beside a convertible source
@@ -743,6 +807,12 @@ public final class CandidateScanner {
                         "loaded or recently written, re-run to finish"));
                     continue;
                 }
+                String kept = clearOrphanSwap(source, target);
+                if (kept != null) {
+                    preFailures.add(new LinearRegionConverter.FileResult(source, target,
+                        LinearRegionConverter.Status.FAILED, "explicit shadow pair: " + kept));
+                    continue;
+                }
                 out.add(new ExplicitCandidate(source, target, false));
                 continue;
             }
@@ -850,20 +920,10 @@ public final class CandidateScanner {
                     + source);
                 continue;
             }
-            try {
-                Files.deleteIfExists(shadow);
-                if (shadow.getFileName().toString().endsWith(RegionFileFormat.B_LINEAR_EXTENSION)) {
-                    LinearRegionConverter.deleteBufferedSidecars(shadow);
-                } else {
-                    Files.deleteIfExists(shadow.resolveSibling(shadow.getFileName() + ".swp"));
-                }
-                LOGGER.info("Linear explicit conversion: removed invalid shadow " + shadow.getFileName()
-                    + "; requeueing " + source.getFileName());
-            } catch (IOException deleteFail) {
+            String kept = clearShadow(source, shadow);
+            if (kept != null) {
                 preFailures.add(new LinearRegionConverter.FileResult(source, target,
-                    LinearRegionConverter.Status.FAILED,
-                    "explicit shadow pair: cannot remove invalid orphan target " + shadow + ": "
-                        + deleteFail.getMessage()));
+                    LinearRegionConverter.Status.FAILED, "explicit shadow pair: " + kept));
                 continue;
             }
             out.add(new ExplicitCandidate(source, target, false));

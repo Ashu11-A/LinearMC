@@ -193,6 +193,120 @@ public class ConverterMirrorTest {
     }
 
     @Test
+    public void forwardShadowWithUniqueChunkSurvivesCountMismatch() throws Exception {
+        Path region = temporaryFolder.newFolder("fwunique").toPath();
+        Path source = region.resolve("r.4.5.mca");
+        Files.write(source, new byte[(int) LinearRegionConverter.MIN_ANVIL_SIZE]);
+        wireForwardMca(new ConcurrentHashMap<>(sampleChunks(4, 5)));
+        Path shadow = region.resolve("r.4.5.linear");
+        writeLinear(shadow, Map.of(ChunkKey.of(4 * 32 + 20, 5 * 32 + 20), new byte[] {1, 2, 3}));
+        byte[] sourceBytes = Files.readAllBytes(source);
+        byte[] shadowBytes = Files.readAllBytes(shadow);
+
+        try {
+            LinearRegionConverter.convertRegionFolder(region, 6, null);
+            fail("expected ConversionProtectionException for a shadow with a unique chunk");
+        } catch (LinearRegionConverter.ConversionProtectionException expected) {
+            assertEquals(1, expected.getSummary().failed());
+        }
+        assertArrayEquals("source must be untouched", sourceBytes, Files.readAllBytes(source));
+        assertArrayEquals("shadow must be untouched", shadowBytes, Files.readAllBytes(shadow));
+    }
+
+    @Test
+    public void reverseShadowWithUniqueChunkSurvivesCountMismatch() throws Exception {
+        Path region = temporaryFolder.newFolder("revunique").toPath();
+        Path source = region.resolve("r.6.7.linear");
+        writeLinear(source, sampleChunks(6, 7));
+        Path shadow = region.resolve("r.6.7.mca");
+        Files.write(shadow, new byte[(int) LinearRegionConverter.MIN_ANVIL_SIZE]);
+        AtomicInteger sinkOpens = new AtomicInteger(0);
+        wireReverseMca(new ConcurrentHashMap<>(
+            Map.of(ChunkKey.of(6 * 32 + 20, 7 * 32 + 20), new byte[] {1, 2, 3})), sinkOpens);
+        byte[] sourceBytes = Files.readAllBytes(source);
+        byte[] shadowBytes = Files.readAllBytes(shadow);
+
+        try {
+            LinearRegionConverter.convertRegionFolderReverse(region, 6, null);
+            fail("expected ConversionProtectionException for a shadow with a unique chunk");
+        } catch (LinearRegionConverter.ConversionProtectionException expected) {
+            assertEquals(1, expected.getSummary().failed());
+        }
+        assertArrayEquals("source must be untouched", sourceBytes, Files.readAllBytes(source));
+        assertArrayEquals("shadow must be untouched", shadowBytes, Files.readAllBytes(shadow));
+        assertEquals("shadow must not be rewritten", 0, sinkOpens.get());
+    }
+
+    @Test
+    public void corruptShadowMovesToConflictsAndSourceConverts() throws Exception {
+        Path region = temporaryFolder.newFolder("fwcorrupt").toPath();
+        Path source = region.resolve("r.4.5.mca");
+        Files.write(source, new byte[(int) LinearRegionConverter.MIN_ANVIL_SIZE]);
+        Map<Long, byte[]> chunks = sampleChunks(4, 5);
+        wireForwardMca(new ConcurrentHashMap<>(chunks));
+        Path shadow = region.resolve("r.4.5.linear");
+        writeLinear(shadow, chunks);
+        byte[] whole = Files.readAllBytes(shadow);
+        byte[] truncated = java.util.Arrays.copyOf(whole, whole.length / 2);
+        Files.write(shadow, truncated);
+
+        LinearRegionConverter.ConversionSummary summary =
+            LinearRegionConverter.convertRegionFolder(region, 6, null);
+
+        assertEquals(1, summary.converted());
+        assertEquals(0, summary.failed());
+        try (java.util.stream.Stream<Path> moved = Files.list(region.resolve("linear-conflicts"))) {
+            List<Path> files = moved.toList();
+            assertEquals(1, files.size());
+            assertArrayEquals(truncated, Files.readAllBytes(files.get(0)));
+        }
+        try (LinearRegionFile converted = new LinearRegionFile(shadow, 6)) {
+            for (Map.Entry<Long, byte[]> e : chunks.entrySet()) {
+                try (DataInputStream in = converted.getChunkDataInputStream(e.getKey())) {
+                    assertArrayEquals(e.getValue(), in.readAllBytes());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void corruptAnvilShadowMovesWithItsExternalChunks() throws Exception {
+        Path region = temporaryFolder.newFolder("revmcc").toPath();
+        Path source = region.resolve("r.-1.0.linear");
+        writeLinear(source, sampleChunks(-1, 0));
+        Path shadow = region.resolve("r.-1.0.mca");
+        byte[] torn = new byte[100];
+        Files.write(shadow, torn);
+        Files.write(region.resolve("c.-32.31.mcc"), new byte[] {1});
+        Files.write(region.resolve("c.-1.0.mcc"), new byte[] {2});
+        Files.write(region.resolve("c.0.0.mcc"), new byte[] {3});
+        wireReverseMca(new ConcurrentHashMap<>(), new AtomicInteger(0));
+
+        assertEquals(1, LinearRegionConverter.convertRegionFolderReverse(region, 6, null).converted());
+
+        assertTrue("another region's external chunk stays", Files.exists(region.resolve("c.0.0.mcc")));
+        assertFalse(Files.exists(region.resolve("c.-32.31.mcc")));
+        assertFalse(Files.exists(region.resolve("c.-1.0.mcc")));
+        try (java.util.stream.Stream<Path> moved = Files.list(region.resolve("linear-conflicts"))) {
+            List<Path> files = moved.sorted().toList();
+            assertEquals(3, files.size());
+            String name = files.get(0).getFileName().toString();
+            assertArrayEquals(torn, Files.readAllBytes(files.get(0)));
+            assertArrayEquals(new byte[] {2}, Files.readAllBytes(files.get(0).resolveSibling(name + ".c.-1.0.mcc")));
+            assertArrayEquals(new byte[] {1}, Files.readAllBytes(files.get(0).resolveSibling(name + ".c.-32.31.mcc")));
+        }
+    }
+
+    private static void writeLinear(Path file, Map<Long, byte[]> chunks) throws IOException {
+        try (LinearRegionFile region = new LinearRegionFile(file, 6)) {
+            for (Map.Entry<Long, byte[]> e : chunks.entrySet()) {
+                region.write(e.getKey(), ByteBuffer.wrap(e.getValue()));
+            }
+            region.flush();
+        }
+    }
+
+    @Test
     public void forwardRetryExhaustionKeepsSourceAndReportsTwice() throws Exception {
         Path region = temporaryFolder.newFolder("fwretry").toPath();
         Path source = region.resolve("r.0.0.mca");

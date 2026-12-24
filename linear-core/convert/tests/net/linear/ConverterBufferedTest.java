@@ -212,6 +212,116 @@ public class ConverterBufferedTest {
     }
 
     @Test
+    public void converterReadOpenLeavesLiveRegionAlone() throws Exception {
+        Path region = temporaryFolder.newFolder("blive").toPath();
+        Path file = region.resolve("r.0.0.b_linear");
+        byte[] newer = new byte[4000];
+        new Random(1).nextBytes(newer);
+        try (BufferedLinearRegionFile live = new BufferedLinearRegionFile(file, 6)) {
+            live.write(ChunkKey.of(1, 1), ByteBuffer.wrap(new byte[] {1, 2, 3}));
+            live.flush();
+            AbstractRegionFile reader = LinearRegionConverter.openProbed(file, region, 6);
+            live.write(ChunkKey.of(1, 1), ByteBuffer.wrap(newer));
+            live.flush();
+            byte[] master = Files.readAllBytes(file);
+            byte[] swap = Files.readAllBytes(region.resolve("r.0.0.b_linear.swp"));
+            reader.close();
+            assertArrayEquals(master, Files.readAllBytes(file));
+            assertArrayEquals(swap, Files.readAllBytes(region.resolve("r.0.0.b_linear.swp")));
+        }
+        try (AbstractRegionFile reader = LinearRegionConverter.openProbed(file, region, 6);
+                DataInputStream in = reader.getChunkDataInputStream(ChunkKey.of(1, 1))) {
+            assertArrayEquals(newer, in.readAllBytes());
+            assertFalse("a read open must not create a swap",
+                Files.exists(region.resolve("r.0.0.b_linear.swp")));
+        }
+    }
+
+    @Test
+    public void orphanSwapWithUniqueChunkIsKept() throws Exception {
+        Path region = temporaryFolder.newFolder("borphan").toPath();
+        Path target = region.resolve("r.4.5.b_linear");
+        Path swap = region.resolve("r.4.5.b_linear.swp");
+        byte[] swapBytes;
+        try (BufferedLinearRegionFile only = new BufferedLinearRegionFile(target, 6)) {
+            only.write(ChunkKey.of(4 * 32 + 20, 5 * 32 + 20), ByteBuffer.wrap(new byte[] {1, 2, 3}));
+            only.flush();
+            swapBytes = Files.readAllBytes(swap);
+        }
+        Files.delete(target);
+        Files.write(swap, swapBytes);
+        Path source = region.resolve("r.4.5.mca");
+        Files.write(source, new byte[(int) LinearRegionConverter.MIN_ANVIL_SIZE]);
+        wireForwardMca(new ConcurrentHashMap<>(sampleChunks(4, 5)));
+        try {
+            LinearRegionConverter.convertRegionFolderToFormat(region, 6, null, true, RegionFileFormat.B_LINEAR);
+            fail("expected ConversionProtectionException for a swap with a unique chunk");
+        } catch (LinearRegionConverter.ConversionProtectionException expected) {
+            assertEquals(1, expected.getSummary().failed());
+        }
+        assertTrue("source must survive", Files.isRegularFile(source));
+        assertArrayEquals("swap must be untouched", swapBytes, Files.readAllBytes(swap));
+        assertFalse("no target may appear", Files.exists(target));
+    }
+
+    @Test
+    public void orphanSwapEqualToSourceConverts() throws Exception {
+        Path region = temporaryFolder.newFolder("borphanequal").toPath();
+        Path target = region.resolve("r.4.5.b_linear");
+        Path swap = region.resolve("r.4.5.b_linear.swp");
+        Map<Long, byte[]> chunks = sampleChunks(4, 5);
+        byte[] swapBytes;
+        try (BufferedLinearRegionFile only = new BufferedLinearRegionFile(target, 6)) {
+            for (Map.Entry<Long, byte[]> e : chunks.entrySet()) {
+                only.write(e.getKey(), ByteBuffer.wrap(e.getValue()));
+            }
+            only.flush();
+            swapBytes = Files.readAllBytes(swap);
+        }
+        Files.delete(target);
+        Files.write(swap, swapBytes);
+        Files.write(region.resolve("r.4.5.mca"), new byte[(int) LinearRegionConverter.MIN_ANVIL_SIZE]);
+        wireForwardMca(new ConcurrentHashMap<>(chunks));
+        LinearRegionConverter.ConversionSummary summary =
+            LinearRegionConverter.convertRegionFolderToFormat(region, 6, null, true, RegionFileFormat.B_LINEAR);
+        assertEquals(1, summary.converted());
+        assertTrue(Files.isRegularFile(target));
+        assertFalse(Files.exists(swap));
+    }
+
+    @Test
+    public void damagedSwapOnlySectorKeepsTheSource() throws Exception {
+        Path region = temporaryFolder.newFolder("bdamaged").toPath();
+        Path source = region.resolve("r.0.0.b_linear");
+        Path swap = region.resolve("r.0.0.b_linear.swp");
+        byte[] payload = new byte[256];
+        new Random(3).nextBytes(payload);
+        byte[] master;
+        byte[] swapBytes;
+        try (BufferedLinearRegionFile src = new BufferedLinearRegionFile(source, 6)) {
+            src.write(ChunkKey.of(1, 1), ByteBuffer.wrap(new byte[] {1, 2, 3}));
+            src.flush();
+            master = Files.readAllBytes(source);
+            src.write(ChunkKey.of(2, 2), ByteBuffer.wrap(payload));
+            src.flush();
+            swapBytes = Files.readAllBytes(swap);
+        }
+        // The last sector is chunk 2,2; its last byte is a payload byte.
+        swapBytes[swapBytes.length - 1] ^= 1;
+        Files.write(source, master);
+        Files.write(swap, swapBytes);
+        try {
+            LinearRegionConverter.convertRegionFolderToFormat(region, 6, null, true, RegionFileFormat.LINEAR);
+            fail("expected ConversionProtectionException for a damaged swap-only sector");
+        } catch (LinearRegionConverter.ConversionProtectionException expected) {
+            assertEquals(1, expected.getSummary().failed());
+        }
+        assertArrayEquals("master must be untouched", master, Files.readAllBytes(source));
+        assertArrayEquals("swap must be untouched", swapBytes, Files.readAllBytes(swap));
+        assertFalse("no target may appear", Files.exists(region.resolve("r.0.0.linear")));
+    }
+
+    @Test
     public void emptyBlinearSourceMaterializes() throws Exception {
         Path region = temporaryFolder.newFolder("bempty").toPath();
         Path source = region.resolve("r.9.9.b_linear");
