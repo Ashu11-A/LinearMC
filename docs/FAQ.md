@@ -32,7 +32,7 @@ Yes. You can switch any world back to the old format at any time, and `/linear c
 
 ## Do my old world files still work?
 
-Yes. Existing old-format files are left alone and keep working next to the new files. The server reads both kinds, so old chunks keep loading after you switch. Only newly written data uses the new file extension.
+Yes. The server reads the old format and every Linear format it ever wrote, so old chunks keep loading after you switch. In a world set to Linear, `.mca` files are converted at startup, and an older Linear file is rewritten the first time one of its chunks changes. `upgrade-kotlin.md` has the details.
 
 ## Do map editors and other outside tools still work?
 

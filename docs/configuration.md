@@ -2,8 +2,9 @@
 
 This page is the source of truth for Linear settings: where each one
 lives, its shipped default, and what a bad value does. The defaults and
-fallbacks match `linear-core/config/src/net/linear/config/LinearPolicy.java`
+fallbacks match `core/src/main/kotlin/io/linearmc/config/Config.kt`
 and the shipped template in `release/region-format.yml`.
+<!-- TODO(E3, E4, E5): each leg passes its files to the core; recheck file names, key names and missing-key defaults per leg. -->
 
 ## How settings resolve
 
@@ -27,22 +28,22 @@ The first three settings are per world. The rest are global only.
 
 | Key | Where | Default | Bad value does what |
 | --- | --- | --- | --- |
-| region-format.format | paper-world-defaults.yml, paper-world.yml | LINEAR | Unknown value logs a warning and runs that world as ANVIL |
+| region-format.format | paper-world-defaults.yml, paper-world.yml | LINEAR | Unknown value logs a warning and runs that world as ANVIL. The old value `B_LINEAR` logs a warning and means LINEAR |
 | linear.compression-level | paper-world-defaults.yml, paper-world.yml | 6 | Outside 1-22 logs a warning and runs at 6 |
 | linear.crash-on-broken-symlink | paper-world-defaults.yml, paper-world.yml | true | Missing value uses true; no fallback log line |
 | linear.flush-frequency | paper-global.yml | 10 seconds | Below 1 logs a warning and uses 10. Age of the first unsaved write before a region file is flushed; it is not the whole crash window (see below) |
 | linear.flush-max-threads | paper-global.yml | 1 | Negative means processor count plus the value, floored at 1; zero becomes 1; no fallback log line |
-| linear.compression-workers | paper-global.yml | 0 | Negative logs a warning and uses 0 (serial) |
-| linear.long-distance-matching | paper-global.yml | 0 | Negative logs a warning and uses 0 (off) |
+| linear.compression-workers | paper-global.yml | 0 | Does nothing now. Above 0 logs that it is ignored; negative logs a warning |
+| linear.long-distance-matching | paper-global.yml | 0 | Does nothing now. Above 0 logs that it is ignored; negative logs a warning |
 | linear.log-flush-batches | paper-global.yml | false | Currently inert; the value is accepted but changes nothing |
-| linear.implementation | paper-global.yml | V1 | Unknown value logs a warning and writes V1 |
-| linear.grid-size | paper-global.yml | 8 | Outside 1, 2, 4, 8, 16, 32 logs a warning and uses 8 |
+| linear.implementation | paper-global.yml | none | Does nothing now. Any value logs that it is ignored; files are always written as V3 |
+| linear.grid-size | paper-global.yml | none | Does nothing now. Any value logs that it is ignored; new files always use grid 8 |
 | linear.save-off-max-duration | paper-global.yml | 120 seconds | Negative logs an error and uses 120; 0 turns the lease off. A `save-off` older than this turns saving back on with a WARN and an ops broadcast |
 | linear.durable-player-data | paper-global.yml | true | Missing value uses true; no fallback log line. `false` restores the vanilla player file replace. No fsync on the tick thread (see "Save barrier and player data") |
 | linear.coupled-save.enabled | paper-global.yml | true | Missing value uses true; no fallback log line. `true` writes a player file only after its region's chunks are durable (see "Coupled save order" below) and implies `durable-player-data` |
 | linear.coupled-save.interval | paper-global.yml | 20 seconds | Below 1 logs an error and uses 20. Time between two captures of one region |
 
-> Warning: with `coupled-save.enabled` on, a chunk write that keeps failing holds back every staged player file with no upper bound; a crash meanwhile rolls those players back. Watch for `Coupled save: N player file(s) withheld` and `coupled-withheld` in `/linear stats`. The ordering covers Linear, B_LINEAR and ANVIL folders, with ANVIL caveats (torn in-place sector writes, `.mcc` renames not directory-synced; see `limitations.md`); the server logs the scope at enable.
+> Warning: with `coupled-save.enabled` on, a chunk write that keeps failing holds back every staged player file with no upper bound; a crash meanwhile rolls those players back. Watch for `Coupled save: N player file(s) withheld` and `coupled-withheld` in `/linear stats`. The ordering covers Linear and ANVIL folders, with ANVIL caveats (torn in-place sector writes, `.mcc` renames not directory-synced; see `limitations.md`); the server logs the scope at enable.
 
 On the Canvas fork, the same keys live in Canvas' own files: the per-world
 ones in `config/canvas-worlds.yml` (and `<dimension>/canvas-patch.yml`)
@@ -51,80 +52,82 @@ under `linear` (camelCase: `flushFrequency`, `implementation`, `gridSize`,
 `saveOffMaxDuration`, `durablePlayerData`, `coupledSave.enabled`,
 `coupledSave.interval`, ...). Every `-Dlinearmc.*` override is named once in the boot log.
 
-The format setting chooses the file extension used for new writes:
-`ANVIL` (`.mca`), `LINEAR` (`.linear`), or `B_LINEAR` (`.b_linear` plus a
-`.b_linear.swp` swap file that travels beside the master; never delete or
-move one without the other). Reads always probe every extension
-(`.mca`, then `.linear`, then `.b_linear`), so changing the format never
-hides existing data. One server can run worlds in different formats.
-Watch out for one thing: the shipped default is LINEAR, but the fallback
-for a bad value is ANVIL, so a misspelled format runs that world on Anvil.
+The format setting chooses the file extension of new region files:
+`ANVIL` (`.mca`) or `LINEAR` (`.linear`). `B_LINEAR` is still accepted so
+that an old file loads, but it means `LINEAR`: `.b_linear` files are read
+and never written. Reads always look for every extension (`.mca`, then
+`.linear`, then `.b_linear`), so changing the format never hides existing
+data. One server can run worlds in different formats. Watch out for one
+thing: the shipped default is LINEAR, but the fallback for a bad value is
+ANVIL, so a misspelled format runs that world on Anvil.
 
-The compression level is the zstd level used when a dirty region
-flushes. Existing files need no conversion; the next flush rewrites them
-at the new level. The symlink setting guards against data loss. With the
-default `true`, a broken symlink under a linear-family path stops the
-server, so the chunk system cannot regenerate the region as if it were
-empty. Set it to `false` only to boot for forensics, then fix the path.
+The compression level is the zstd level used when a region is saved. A
+save compresses only the groups of 16 chunks (buckets) that changed, so
+after a level change the other buckets keep the old level until they
+change too. To apply a new level to a whole world, convert it to `.mca`
+and back; nothing requires it, because every level can be read.
 
-The implementation picks the on-disk writer: `V1` writes a single
-compressed blob (the reference format), and `V2`/`V3` write bucketed,
-DivineMC-compatible files. Readers accept every version, and V2/V3 files
-are rewritten as V1 only if the implementation is later set back. The
-grid size sets the bucket grid for V2/V3 writes (default 8, also
-DivineMC-compatible). Both settings are global and only affect writers:
-existing files keep their layout until they are rewritten, and readers
-need no configuration to open any version.
+The symlink setting guards against data loss. With the default `true`, a
+broken symlink under a `.linear` path stops the server, so the chunk
+system cannot regenerate the region as if it were empty. Set it to
+`false` only to boot for forensics, then fix the path.
 
-Flush frequency is the minimum age for the deferred flush: a save only
-flushes files that have been dirty for at least that many seconds. It
-also sets the interval of the flush heartbeat, which matters on lines
-whose storage flush/close paths never fire; without the heartbeat they
-would keep writes in RAM indefinitely. Flush threads size the shared
-flush pool, and 1 means serial. Compression workers set to 0 means
-single-threaded compression for that flush. Long-distance matching set
-to 0 means it is off. The log-flush-batches flag does nothing for now.
+There is one Linear layout for writing: V3, with a grid of 8 (64 buckets
+of 16 chunks). Older layouts are read without any setting. A region in an
+older layout is rewritten as V3 the first time one of its chunks changes;
+opening or reading it never changes the file. See `upgrade-kotlin.md`.
+
+These settings of the old writers can stay in the file, but they do
+nothing: `linear.implementation`, `linear.grid-size`,
+`linear.compression-workers` and `linear.long-distance-matching`, plus the
+properties `-Dlinearmc.implementation` and `-Dlinearmc.grid-size`. The
+server names the ones it found in one log line. The shipped template still
+has the first two, so that line is normal until you remove them.
+
+Flush frequency is the minimum age for a background save: a region file is
+saved once its first unsaved write is at least that many seconds old. A
+background task checks every second. Flush threads set how many folders
+can be saved in the background at the same time, and 1 means one after the
+other. Forced saves (`save-all flush`, an unload, the stop) use 2 to 4
+helper threads of their own, whatever this setting is. The
+log-flush-batches flag does nothing for now.
 
 Format values in a file are matched exactly after trimming, so a
 lowercase `linear` in a file counts as an unknown value.
 
 ## Conversion
 
-`/linear convert` copies one world's region files to another layout.
-There are five migration formats: `mca` (plain Anvil), `v1` (single
-compressed blob, the shipped default), `v2` and `v3` (bucketed,
-DivineMC-compatible), and `blinear` (buffered). The quick form picks a
-direction (`--to-linear`, `--to-mca`, `--to-blinear`); the explicit form
-names both ends (`--from mca|v1|v2|v3|blinear|pumpkin|linear|auto --to
-mca|v1|v2|v3|blinear|pumpkin|linear`) plus an optional bucket grid
-(`--grid 1|2|4|8|16|32`). `--to linear` means `v1`; `--from linear`
-matches any `.linear` layout.
+`/linear convert` rewrites one world's region files as `.linear` (always
+V3) or as `.mca`. `commands.md` has the syntax and the rules. No setting
+belongs to it:
 
-Pumpkin shares the `.linear` extension, but its files only migrate on
-explicit request: `/linear convert <world> --from pumpkin --to <target> --execute`
-is the only way to copy them, and startup auto-conversion never rewrites
-them. A Pumpkin target ignores `--level` (it is fixed at 1) and uses a
-default grid of 2; `v2`/`v3` targets default to a grid of 8. None of this
-has a setting. Conversion uses the world's configured level plus the
-per-job flags above, and a convert without `--execute` only reports what
-it would do.
+- Without `--level` it uses the compression level of the world. A
+  `-Dlinearmc.compression-level` property wins over `--level`, and the
+  command says so.
+- While a world is converted to `.mca`, the region files that the server
+  creates in it are `.mca` too, whatever the format setting says. Only
+  `-Dlinearmc.format` wins over that. Set `format: ANVIL` as well: in a
+  Linear world, new files are Linear again once the job ends, and the next
+  start converts the `.mca` files back.
 
 ## Command-line overrides
 
-Four settings can be set from the JVM command line, and the system
-property wins over both the file and the default. An invalid or blank
-value is ignored, and the file value stays in effect.
+Two settings can be set from the JVM command line, and the system
+property wins over both the file and the default:
 
-The properties are `-Dlinearmc.format` for the world format,
-`-Dlinearmc.compression-level` for the zstd level,
-`-Dlinearmc.implementation` for the writer (`V1`, `V2`, `V3`), and
-`-Dlinearmc.grid-size` for the bucket grid. The other keys have no
-system property.
+- `-Dlinearmc.format` for the world format, in upper or lower case;
+- `-Dlinearmc.compression-level` for the zstd level.
+
+An invalid or blank value is ignored, and the file value stays in effect.
+When a property differs from the file, the server logs both and the value
+in effect, also when the property was invalid, so read the end of the line:
+
+> [region-format] sysprop linearmc.compression-level=9 overrides file 6 -> effective 9 (server)
 
 ## Bad-value log lines
 
 These lines are quoted exactly as they appear in the code. `<value>` is
-the bad value that was supplied.
+the bad value that was supplied. Each different line is logged once per boot.
 
 > [region-format] Unknown region format, expected ANVIL, LINEAR or B_LINEAR. Falling back to ANVIL.
 >
@@ -136,14 +139,21 @@ the bad value that was supplied.
 >
 > [region-format] linear.long-distance-matching must be >= 0, got `<value>`. Falling back to 0.
 >
-> [region-format] linear.implementation must be V1, V2 or V3, got `<value>`. Falling back to V1.
+> [region-format] linear.save-off-max-duration must be >= 0 (0 disables), got `<value>`. Falling back to 120.
 >
-> [region-format] linear.grid-size must be one of 1, 2, 4, 8, 16, 32, got `<value>`. Falling back to 8.
+> [coupled-save] interval must be >= 1 second, got `<value>`. Falling back to 20.
 
 A healthy boot prints none of them. The first line means the world is
 running on Anvil even though you asked for something else, so fix the
 spelling. The others mean the server is using the stated fallback while
 the file still holds the bad value.
+
+Two more lines report old settings. They are harmless, and removing the
+setting or using the new name ends them. `<names>` lists what was found.
+
+> [region-format] B_LINEAR files are only read now. New files are LINEAR: use that name to remove this warning.
+>
+> [region-format] These settings do nothing now and can be removed: `<names>`. Linear files are always written as V3.
 
 ## Horizon plugin difference
 
@@ -168,9 +178,10 @@ worlds:
 
 On every leg (Folia, CanvasMC, Horizon), durability does not depend on a
 save, an unload or a stop. The core starts one daemon thread,
-`linearmc-flush-heartbeat`, when it starts tracking the first Linear folder.
-Every second, the thread hands regions older than `flush-frequency` (counted
-from the first unsaved write) to the shared flush pool, so a written region
+`linear-pulse`, when it starts tracking the first Linear folder.
+Every second, the thread hands folders with a region older than
+`flush-frequency` (counted from the first unsaved write) to the shared flush
+pool, so a written region
 reaches disk within `flush-frequency` + 1 second plus the write time, about
 11 s at the default. That clock starts when the server hands the chunk to
 the region file, which happens at the chunk autosave (`auto-save-interval`,
@@ -267,7 +278,7 @@ whole server) runs one capture in its own tick:
    the chunk I/O thread as usual);
 2. the region's players are saved, but their `.dat`, stats and advancements
    are kept in memory (staged) instead of written;
-3. a background thread (`LinearMC-coupled-save`) waits until every chunk
+3. a background thread (`linear-coupled-save`) waits until every chunk
    write that was in flight at that moment has reached its region file, runs
    the same forced storage flush as `save-all flush` (rename and folder sync
    included), and only then writes the staged files, each with a forced temp
@@ -347,11 +358,7 @@ region-format:
     crash-on-broken-symlink: true
     flush-frequency: 10
     flush-max-threads: 1
-    compression-workers: 0
-    long-distance-matching: 0
     log-flush-batches: false
-    implementation: V1
-    grid-size: 8
     save-off-max-duration: 120
     durable-player-data: true
     coupled-save:

@@ -1,10 +1,47 @@
 # Performance conclusions
 
-This page summarizes what the measurements showed, without the raw tables, and keeps only conclusions that still hold.
+This page says what was measured, what was not, and where there is no gain.
 
-## Results
+## Speed of the storage core
 
-- Typical disk savings are about thirty to forty-five percent compared with the old format.
+All numbers in this section are **synthetic**. One generated region with 1,024 chunks (42.5 MiB before compression) was opened, read and saved by a small test program with a 1 GiB heap. No server was running, no players were connected, the files were already in the disk cache, and only one region was used at a time. The table has the median of 9 rounds, in milliseconds of elapsed time, at level 6, all from one run on one machine.
+
+| Operation | Old version, V1 (its default) | Old version, V3 | Kotlin version, V3 |
+| --- | --- | --- | --- |
+| Open a region and read 1 chunk | 65.1 | 62.7 | 2.6 |
+| Save after 1 changed chunk | 269.1 | 233.9 | 10.3 |
+| Save after 32 changed chunks close together | 270.0 | 236.0 | 23.8 |
+| Save after 32 changed chunks spread over the region | 271.9 | 236.8 | 87.0 |
+| Save after every chunk changed | 268.3 | 232.0 | 208.4 |
+| Heap allocated by a full save | 63.5 MiB | 77.3 MiB | 3.8 MiB |
+| File size | 3.695 MiB | 3.741 MiB | 3.741 MiB |
+
+The gain comes from doing less work: only the buckets that changed are compressed, and only the bucket that is needed is opened.
+
+## Where there is no gain
+
+- **Files in an older layout.** V1, B_LINEAR and Pumpkin files are unpacked whole when they open, and their first save compresses every bucket. They gain only after that first save, or after a conversion. The table does not cover this case.
+- **Full saves.** When most of a region changed, almost all of the time is compression, so a full save is only a little faster than before.
+- **Reading chunks of a region that is already open.** With the libraries that each version ships, reading all 1,024 chunks took between 20 and 24 ms in both. In the run of the table the old version took 49 ms, but that test gave it the newer LZ4 library too.
+- **Reading a region again after a pause.** Unpacked chunks that nobody used for about 10 seconds are dropped to save memory. Reading all 1,024 chunks after that took 67.7 ms instead of 20.1 ms.
+- **Data written to disk.** A save still writes the whole file, so that a crash leaves the old file or the new one. The amount written is the same as before.
+- **Disk space.** V3 files are about 1 percent larger than V1 files in this test.
+
+## Memory
+
+Also synthetic, with the same kind of region (3.74 MiB on disk) and 16 to 64 regions open at once:
+
+| Situation, per open region | Old version | Kotlin version |
+| --- | --- | --- |
+| One chunk read | 8.1 MiB | 3.9 MiB |
+| Every chunk read | 8.1 MiB | 11.8 MiB |
+| The same, after the unused chunks were dropped | 8.1 MiB | 3.8 MiB |
+
+The old version kept nearly all of this outside the Java heap. The Kotlin version keeps it **in the heap**, so it counts against `-Xmx`. A server that reads many full regions at the same moment needs more heap than before; how much on a real server was not measured.
+
+## Disk space
+
+- Typical disk savings are about thirty to forty-five percent compared with `.mca`. This was measured before the Kotlin version and was not repeated with it.
 - Sparse worlds save the most; the End reached about eighty-eight percent in the best case.
 - Dense, heavily built overworld areas save the least, about twenty-eight percent.
 - Higher compression levels save more space but take much longer to write. Each step up gains less space and costs more time.
@@ -12,21 +49,17 @@ This page summarizes what the measurements showed, without the raw tables, and k
 ## Level choice
 
 - Level 6 is the shipped default because it keeps most of the savings without the heavy write cost of higher levels. It is a compromise, not the smallest output.
-- Levels 12 and above are unsafe on a live server. In testing, shutdown ran out of time and chunks were lost.
-- Changing the level only changes a setting. The superblock records the level for information, and reading never needs it, so no conversion pass is required: existing files are rewritten at the new level the next time they flush. `configuration.md` has the setting name and range.
+- Levels 12 and above are unsafe on a live server. In testing with the old version, shutdown ran out of time and chunks were lost. This was not tested again with the Kotlin version, and a full save costs about the same as before.
+- Reading never needs the level, so changing it needs no conversion. `configuration.md` says when existing data gets the new level.
 
 ## What was not measured
 
-- Lag as players feel it, measured with players connected.
+- The Kotlin version on a running server, with or without players.
+- Real region files. The level and the grid of 8 were chosen with synthetic data only.
+- Lag as players feel it.
 - Multi-day runs at high compression levels.
 - Shared disks, network filesystems and storage shared by several servers.
 
 Judge a rollout by normal play after warm-up, not by one-time conversion or first-minute numbers.
 
-## Open work
-
-These were measured or reviewed on 2026-11-10 and are not implemented yet. Measure before and after any change (see the `linearmc-perf` skill).
-
-- Pool `ZstdCompressCtx`/`ZstdDecompressCtx` and size-classed buffers; a `ZstdOutputStream` is created per bucket today (`linear-core/codec/.../versions/base/AbstractBucketedVersion.java`). Model: SectorTool `ZstdCtxManager`/`BufferChoices`.
-- V2/V3: recompress only dirty buckets (DivineMC `V2LinearBase.buildBuckets`, Pumpkin `linear.rs`); every bucket is recompressed on each flush today.
-- Horizon: the payload arrives already compressed by `RegionFileVersion` and is decompressed again in `LinearWritePath.normalizeWritePayload`; intercept before `RegionFileVersion.wrap`.
+<!-- TODO(E3, E4, E5): how each leg hands a chunk to the core (before or after the .mca compression) decides the cost per write; nothing about it is measured yet. -->
