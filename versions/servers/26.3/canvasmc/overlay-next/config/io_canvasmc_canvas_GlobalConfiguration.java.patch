@@ -1,0 +1,104 @@
+Linear: server-wide keys of canvas-server.yml, checked and held by io.linearmc.config.Config
+
+diff --git a/canvas-server/src/main/java/io/canvasmc/canvas/GlobalConfiguration.java b/canvas-server/src/main/java/io/canvasmc/canvas/GlobalConfiguration.java
+index 08a06d58..0981ab73 100644
+--- a/canvas-server/src/main/java/io/canvasmc/canvas/GlobalConfiguration.java
++++ b/canvas-server/src/main/java/io/canvasmc/canvas/GlobalConfiguration.java
+@@ -161,6 +161,7 @@ public class GlobalConfiguration extends Part {
+ 
+         // validate the configuration so users don't end up doing a stupid
+         Validator.validateObject(configuration);
++        configuration.linear.publish(); // Linear
+ 
+         if (TickRegions.hasStarted()) {
+ 
+@@ -401,6 +402,89 @@ public class GlobalConfiguration extends Part {
+         public boolean preventExcessiveVelocityMoveOutOfRegion = false;
+     }
+ 
++    public Linear linear = new Linear();
++    public static class Linear extends Part {
++
++        {
++            option("flushFrequency").docs("Seconds that a changed region may stay in memory before it is saved (default 10, minimum 1). Forced saves and shutdown always save.");
++            option("flushMaxThreads")
++                .docs(
++                    "Threads that save regions in the background (default 1).",
++                    "A negative value counts back from the number of cores: -1 is all but one."
++                );
++            option("compressionWorkers").docs("Does nothing. Kept so that older files load.");
++            option("longDistanceMatching").docs("Does nothing. Kept so that older files load.");
++            option("logFlushBatches").docs("Does nothing. Kept so that older files load.");
++            option("implementation").docs("Does nothing. Kept so that older files load.");
++            option("gridSize").docs("Does nothing. Kept so that older files load.");
++            option("saveOffMaxDuration")
++                .docs(
++                    "Seconds a save-off may last before saving turns itself back on, with a WARN",
++                    "and an ops broadcast (default 120; 0 disables)."
++                );
++            option("durablePlayerData")
++                .docs(
++                    "Player .dat, stats and advancements: one atomic rename (no fsync on the tick thread;",
++                    "coupled-save writes are synced off-thread), .dat_old kept as the previous save, orphan",
++                    "temp files quarantined at boot (default true). Same bytes as vanilla; false = vanilla."
++                );
++            option("coupledSave")
++                .docs(
++                    "Coupled save order: a player file is never written before the chunks of its",
++                    "region are on disk (default on)."
++                );
++        }
++
++        public CoupledSave coupledSave = new CoupledSave();
++        public static class CoupledSave extends Part {
++
++            {
++                option("enabled")
++                    .docs(
++                        "On by default: every interval each region saves all its chunks and stages its",
++                        "players' .dat, stats and advancements in memory; they are written (atomically) only",
++                        "after those chunks are durable. Logout, Player#saveData and save-all follow the same",
++                        "order, and the separate periodic player autosave is skipped. An item placed just",
++                        "before a crash may then be duplicated, never lost."
++                    );
++                option("interval")
++                    .docs(
++                        "Seconds between captures of one region (default 20, minimum 1). Also the longest",
++                        "a player file can lag behind its chunks."
++                    );
++            }
++
++            public boolean enabled = true;
++            public long interval = 20L;
++        }
++
++        public long flushFrequency = 10L;
++        public int flushMaxThreads = 1;
++        public int compressionWorkers = 0;
++        public int longDistanceMatching = 0;
++        public boolean logFlushBatches = false;
++        public String implementation = "V1";
++        public int gridSize = 8;
++        public long saveOffMaxDuration = 120L;
++        public boolean durablePlayerData = true;
++
++        private void publish() {
++            final io.linearmc.config.GlobalValues values = new io.linearmc.config.GlobalValues();
++            values.flushSeconds = this.flushFrequency;
++            values.flushThreads = this.flushMaxThreads;
++            values.compressionWorkers = this.compressionWorkers;
++            values.longDistanceMatching = this.longDistanceMatching;
++            // Canvas writes every key to the file, so only a changed value tells that somebody expects an effect.
++            values.implementation = "V1".equals(this.implementation) ? null : this.implementation;
++            values.gridSize = this.gridSize == 8 ? null : (Integer) this.gridSize;
++            values.saveOffSeconds = this.saveOffMaxDuration;
++            values.durablePlayers = this.durablePlayerData;
++            values.coupledSave = this.coupledSave.enabled;
++            values.coupledSeconds = this.coupledSave.interval;
++            io.linearmc.config.Config.publish(values, java.util.Map.of(), LOGGER::warn);
++        }
++    }
++
+     public ChunkSystem chunkSystem = new ChunkSystem();
+     public static class ChunkSystem extends Part {
+ 

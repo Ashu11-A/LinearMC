@@ -1,0 +1,14 @@
+Linear: converts the worlds before plugins load; stops the server when a file cannot be converted
+
+diff --git a/net/minecraft/server/dedicated/DedicatedServer.java b/net/minecraft/server/dedicated/DedicatedServer.java
+index afa1988..17d070f 100644
+--- a/net/minecraft/server/dedicated/DedicatedServer.java
++++ b/net/minecraft/server/dedicated/DedicatedServer.java
+@@ -307,6 +307,7 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+             return false;
+         }
+ 
++        if (!io.linearmc.server.StartupHost.run(this)) return false; // Linear - converts before any plugin or world can open a region
+         // CraftBukkit start
+         this.server.loadPlugins();
+         this.server.enablePlugins(org.bukkit.plugin.PluginLoadOrder.STARTUP);
