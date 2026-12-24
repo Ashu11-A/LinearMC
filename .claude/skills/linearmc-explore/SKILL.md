@@ -14,14 +14,14 @@ description: Map LinearMC code fast. Use when locating where a behaviour lives, 
 | Flush / save / stop | `flush/` (`LinearFlushCoordinator`, `flush/FlushReports`) | `minecraft-0017`, `minecraft-0009` (flush unlock) | overlay `ServerChunkCache`, `RegionShutdownThread` | `mixins/MinecraftServerMixin`, `LinearShutdownBarrier`, heartbeat in `LinearPlugin` |
 | Config + sysprops | `config/` (`LinearPolicy`, `LinearFileConfig`, `LinearFormatOverride`) | `paper-0008`, `paper-0010` | overlay `config/*` (Canvas world/global config) | `src/plugin/resources/config.yml`, `LinearFormatPolicy` |
 | Conversion | `convert/` (`pipeline/ConversionPipeline`, `routing/ExplicitConvertRouter`) | `paper-0011`, `minecraft-0015` | `26.3/canvasmc/paper-server/.../LinearStartupConversion.java` | `LinearCommand` (convert only) |
-| Commands | `command/` (parser, queue, stats views) | `paper-0009` (embedded `CommandLinear`) | `common/canvas/paper-server/.../CommandLinear.java` | `src/plugin/.../LinearCommand.java` |
+| Commands | `command/` (parser, queue, stats views) | `paper-0009` (embedded `CommandLinear`) | `canvasmc/paper-server/.../CommandLinear.java` | `src/plugin/.../LinearCommand.java` |
 
 Capability → leg evidence for every user-facing feature: `parity/capabilities.yml`
 (`scripts/parity-check.sh --matrix` prints the table).
 
 ## Fast recipes
 
-- Same symbol on every leg: `grep -rn "<symbol>" linear-core versions/servers/26.3 versions/servers/common versions/plugins --include=*.java --include=*.patch | grep -v removed/`
+- Same symbol on every leg: `grep -rn "<symbol>" linear-core versions/servers/26.3 versions/plugins --include=*.java --include=*.patch | grep -v removed/`
 - Leg code embedded in a Folia patch: search the `.patch` text; added lines start with `+`.
 - Host shape (what a mixin really hits): `unzip` the class from the dev-bundle jar (`versions/plugins/horizon/1.0.0/.gradle/caches/paperweight/taskCache/mappedServerJar.jar`) and `javap -p -c`.
 - Upstream sources: `proof/refs/<Project>` (git-ignored shallow clones; refresh with `git -C proof/refs/<P> pull --depth 1`). Paper's chunk system is in `proof/refs/Paper/paper-server/patches/features/0003-Moonrise-optimisation-patches.patch`; Folia's stop path in `proof/refs/Folia/folia-server/minecraft-patches/features/0001-Region-Threading-Base.patch`.

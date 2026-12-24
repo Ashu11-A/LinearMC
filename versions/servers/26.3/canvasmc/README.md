@@ -13,11 +13,9 @@ the upstream apply, each behind a check. `OVERLAY.md` next to this file has the
 details.
 
 Core storage logic comes from `linear-core` at the repo root during staging
-and is not stored here. Shared overlay files come from the hub in
-`versions/servers/common/canvas/`, so this leg keeps only seam adapters
-(`OVERLAY.md` lists the 26.3 seams). The only Paper-side file it adds beyond
-the hub is `LinearStartupConversion.java`, and all of its tests come from the
-hub.
+and is not stored here. The overlay patches, the Paper-side files and the tests
+are all in this folder. `overlay-next/` is the overlay for the Kotlin adapter;
+it is not staged yet.
 
 Canvas 26.1.2 and 26.2 have been unsupported since v1.1.4-release.1. Their legs
 are archived under `versions/servers/removed/` and are not built or tested.
