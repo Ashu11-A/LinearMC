@@ -1,75 +1,63 @@
 #!/usr/bin/env python3
-"""Augment Folia's build.gradle.kts.patch with the Linear build wiring.
+"""Adds the LinearMC adapter and its libraries to Folia's build.gradle.kts.patch.
 
-Two insertions, both byte-identical to the proven local build:
-1. Test source dir: lets the new net.linear/net.minecraft tests compile
-   (`srcDir("src/test/java")` alongside the paper-server test tree).
-2. dependency hunk (zstd + OpenHFT XXH64): paperweight-convention @@ header
-   stock git cannot parse, so it is spliced in (never git-applied).
+usage: build-hunk.py <folia-server/build.gradle.kts.patch> <adapter version>
 
-Fails loudly if anchors moved (upstream drift) or already applied (idempotent).
+The hunk is spliced in, because git cannot parse the headers that paperweight uses.
+scripts/stage.sh puts the adapter in linearmc-repo/ at the root of the fork. It has to
+come from a Maven repository: with files(...) the fork compiles, but createBundlerJar
+leaves the jar out of the server without a warning.
+
+Fails when the place in the upstream file moved. Does nothing when already applied.
 """
 import pathlib
 import sys
 
-ANCHOR = "@@ -179,14 +_,14 @@"
-ZSTD_MARKER = 'implementation("com.github.luben:zstd-jni:1.5.6-8")'
-OPENHFT_MARKER = 'implementation("net.openhft:zero-allocation-hashing:2026.0")'
-
-TEST_SRCDIR_OLD = 'java { srcDir("../paper-server/src/test/java") }'
-TEST_SRCDIR_NEW = 'java { srcDir("../paper-server/src/test/java"); srcDir("src/test/java") }'
-
-HUNK = """@@ -165,6 +_,14 @@ dependencies {
-     // Spark
-     implementation("me.lucko:spark-api:0.1-20240720.200737-2")
-     implementation("me.lucko:spark-paper:1.10.191")
+ANCHOR = "@@ -179,14 +_,14 @@"  # the upstream hunk after ours
+ADDED = """\
 +
-+    // folia-linear A6 (codec/native owner): zstd chunk codec. Pinned to the proven
-+    // Linear plugin classpath (packages/core uses 1.5.6-8); the fork pins no zstd
-+    // version itself and lz4 arrives via vanilla, so no lz4 line is added here.
++    // LinearMC: core, adapter and a renamed Kotlin library in one jar
++    implementation("io.linearmc:adapter:@VERSION@")
 +    implementation("com.github.luben:zstd-jni:1.5.6-8")
-+    // XXH64 for bucketed wire formats; OpenHFT is byte-compatible with the
-+    // removed in-tree implementation and is embedded by the Horizon plugin too.
 +    implementation("net.openhft:zero-allocation-hashing:2026.0")
  }
  
++repositories {
++    exclusiveContent {
++        forRepository { maven(rootDir.resolve("linearmc-repo")) }
++        filter { includeGroup("io.linearmc") }
++    }
++}
++
+"""
+HUNK = """\
+@@ -165,6 +_,@LINES@ @@ dependencies {
+     // Spark
+     implementation("me.lucko:spark-api:0.1-20240720.200737-2")
+     implementation("me.lucko:spark-paper:1.10.191")
+""" + ADDED + """\
  tasks.jar {
 """
 
 
 def main() -> int:
-    target = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
-    if target is None:
-        print("usage: apply-deps-hunk.py <folia-server/build.gradle.kts.patch>")
+    if len(sys.argv) != 3:
+        print("usage: build-hunk.py <folia-server/build.gradle.kts.patch> <adapter version>", file=sys.stderr)
         return 2
+    target = pathlib.Path(sys.argv[1])
+    lines = HUNK.count("\n") - 1  # all but the header are in the new file
+    hunk = HUNK.replace("@LINES@", str(lines)).replace("@VERSION@", sys.argv[2])
     text = target.read_text()
-    has_zstd = ZSTD_MARKER in text
-    has_openhft = OPENHFT_MARKER in text
-    if has_zstd and has_openhft:
-        print("dependency hunk already applied")
-    elif has_zstd or has_openhft:
-        print("ABORT: partial dependency hunk (zstd=" + str(has_zstd)
-              + ", openhft=" + str(has_openhft) + "); recreate the fork tree")
+    if hunk in text:
+        print("adapter hunk already applied")
+        return 0
+    if "io.linearmc:adapter" in text or "zstd-jni" in text:
+        print("ABORT: the patch has another adapter hunk; stage the fork again", file=sys.stderr)
         return 1
-    else:
-        if text.count(ANCHOR) != 1:
-            print(f"ABORT: anchor {ANCHOR!r} found {text.count(ANCHOR)}x (expected 1x) -- "
-                  "upstream moved, update the hunk placement by hand")
-            return 1
-        text = text.replace(ANCHOR, HUNK.rstrip("\n") + "\n" + ANCHOR, 1)
-    if TEST_SRCDIR_NEW in text:
-        print("test srcDir already wired")
-    else:
-        if text.count(TEST_SRCDIR_OLD) != 1:
-            print(f"ABORT: test srcDir anchor found {text.count(TEST_SRCDIR_OLD)}x "
-                  "(expected 1x) -- upstream moved")
-            return 1
-        text = text.replace(TEST_SRCDIR_OLD, TEST_SRCDIR_NEW, 1)
-    target.write_text(text)
-    check = target.read_text()
-    assert check.count(ZSTD_MARKER) == 1, "post-insert zstd marker check failed"
-    assert check.count(OPENHFT_MARKER) == 1, "post-insert openhft marker check failed"
-    assert check.count(TEST_SRCDIR_NEW) == 1, "post-insert srcdir check failed"
+    if text.count(ANCHOR) != 1:
+        print(f"ABORT: {ANCHOR!r} found {text.count(ANCHOR)}x, expected once: upstream moved, place the hunk by hand", file=sys.stderr)
+        return 1
+    target.write_text(text.replace(ANCHOR, hunk + ANCHOR))
     print(f"patched {target}")
     return 0
 

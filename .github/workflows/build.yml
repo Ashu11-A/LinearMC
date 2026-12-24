@@ -376,7 +376,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: fork
-          key: fork-${{ matrix.server }}-${{ matrix.ref }}-${{ hashFiles('versions/servers/**', 'versions/plugins/**', 'linear-core/**', '.github/actions/**', 'scripts/stage.sh') }}
+          key: fork-${{ matrix.server }}-${{ matrix.ref }}-${{ hashFiles('versions/servers/**', 'versions/plugins/**', 'linear-core/**', 'core/**', 'adapter/**', '.github/actions/**', 'scripts/stage.sh') }}
 
       - name: Validate fork cache hit
         if: matrix.server != 'horizon' && steps.fork-cache.outputs.cache-hit == 'true'
@@ -426,7 +426,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: fork
-          key: fork-${{ matrix.server }}-${{ matrix.ref }}-${{ hashFiles('versions/servers/**', 'versions/plugins/**', 'linear-core/**', '.github/actions/**', 'scripts/stage.sh') }}
+          key: fork-${{ matrix.server }}-${{ matrix.ref }}-${{ hashFiles('versions/servers/**', 'versions/plugins/**', 'linear-core/**', 'core/**', 'adapter/**', '.github/actions/**', 'scripts/stage.sh') }}
 
       - name: Build paperclip jar (proven set)
         if: matrix.server != 'horizon'
@@ -434,6 +434,11 @@ jobs:
         with:
           module: ${{ steps.layout.outputs.module }}
           fork-dir: fork
+
+      - name: Check that the server carries the adapter
+        # The fork build leaves a library out of the jar without a warning when it cannot tell where it came from.
+        if: matrix.server == 'folia'
+        run: python3 supplement/scripts/check-fork-jar.py fork/folia-server/build/libs/folia-{paperclip,bundler}-*.jar
 
       - name: 'Build Horizon plugin (standalone project)'
         if: matrix.server == 'horizon'

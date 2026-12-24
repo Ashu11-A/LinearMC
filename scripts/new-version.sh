@@ -156,22 +156,12 @@ fi
 git -C "$WORK" fetch origin "$NEW_BRANCH" \
   && git -C "$WORK" checkout "$NEW_REF" \
   || { echo "FAIL: checkout $NEW_REF in $WORK"; exit 1; }
-LEG="$DST/folia"
-[ -d "$LEG/patches" ] || LEG="$DST"
-if ls "$DST"/common/*.patch >/dev/null 2>&1; then
-  cp "$DST"/common/minecraft-*.patch "$WORK/folia-server/minecraft-patches/features/" 2>/dev/null || true
-  cp "$DST"/common/paper-*.patch "$WORK/folia-server/paper-patches/features/" 2>/dev/null || true
-fi
-cp "$LEG"/patches/minecraft-*.patch "$WORK/folia-server/minecraft-patches/features/" \
-  && cp "$LEG"/patches/paper-*.patch "$WORK/folia-server/paper-patches/features/" \
-  && python3 "$LEG/build-hunk.py" "$WORK/folia-server/build.gradle.kts.patch" \
-  && mkdir -p "$WORK/folia-server/src/test/java/net/linear" \
-  && cp "$LEG"/tests/*.java "$WORK/folia-server/src/test/java/net/linear/" \
-  || { echo "FAIL: staging $NEW_DIR (patch filenames changed?)"; exit 1; }
+# stage.sh wants the full sha
+sed -i "s/^FOLIA_REF=.*/FOLIA_REF=$(git -C "$WORK" rev-parse HEAD)/" "$DST/upstream.properties"
 git -C "$WORK" config user.name "folia-linear-newver" >/dev/null
 git -C "$WORK" config user.email "folia-linear-newver@users.noreply.github.com" >/dev/null
 
-if (cd "$WORK" && ./gradlew applyAllPatches --stacktrace); then
+if bash "$SUPPLEMENT_DIR/scripts/stage.sh" folia "$WORK" --line "$NEW_DIR"; then
   echo "OK: applyAllPatches green for versions/servers/$NEW_DIR @ $NEW_REF"
   if [ "$SCRATCH" = 1 ]; then
     rm -rf "$WORK"  # scratch clone served its purpose; repro via build.sh if needed
