@@ -6,10 +6,10 @@ Pin source is `upstream.canvas.properties` next to this file.
 
 This leg follows the model of the former 26.1/26.2 Canvas legs. It adds no
 files to the upstream source patch directory, and every Linear hunk is applied
-after the upstream apply, behind a check. The 18 shared patches, 9
-paper-server files and 20 tests come from `versions/servers/common/canvas/`
-(see the hub README). This leg keeps only seam adapters, plus the three demoted
-shadows below.
+after the upstream apply, behind a check. All of it lives in this folder:
+`overlay/{nms,paper,config}/*.patch`, `paper-server/**` and `tests/**`. The
+former shared folder `versions/servers/common/canvas/` was merged into it,
+because only one line used it. "Hub" below means that folder.
 
 Build #1016 bump (2026-11-14, `31a7f9ac`): Paper upstream update only; the overlay
 is expected to apply unchanged (re-verify with `scripts/stage.sh canvas`).
@@ -85,8 +85,8 @@ For behavior and settings, see `docs/architecture.md` and `docs/configuration.md
 
 Coupled save (2026-11-26, same behaviour as Folia `minecraft-0020` / `paper-0013`):
 
-- Hub `MoonriseRegionFileIO` gains the chunk I/O fences
-  (`linear$snapshotInFlight`, `linear$fenceState`); MANIFEST hash updated.
+- `MoonriseRegionFileIO` gains the chunk I/O fences
+  (`linear$snapshotInFlight`, `linear$fenceState`).
 - New leg file `paper-server/.../io/papermc/paper/linear/LinearCoupledSave.java`
   (byte-identical to the Folia `paper-0013` file): the region adapter for
   `net.linear.save.CoupledSave`.

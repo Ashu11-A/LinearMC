@@ -81,27 +81,19 @@ if [ "$LEG" = folia ]; then
   exit 0
 fi
 
-# canvas: upstream applied first, then the overlay (hub + leg; a leg file shadows the hub file).
+# canvas: upstream applied first, then the overlay.
 [ "$OVERLAY_ONLY" = 1 ] || { [ "$APPLY" = 1 ] || { echo "canvas needs the applied tree (use --overlay-only)" >&2; exit 2; }; apply_gradle; }
 [ -d "$WORK/paper-server/src/main/java" ] && [ -d "$WORK/canvas-server/src/minecraft/java" ] \
   || { echo "$WORK is not an applied Canvas tree (run applyAllPatches first)" >&2; exit 1; }
-HUB="$ROOT/versions/servers/common/canvas"
 LG="$ROOT/versions/servers/$LINE/canvasmc"
 [ -f "$LG/OVERLAY.md" ] || { echo "missing $LG/OVERLAY.md" >&2; exit 1; }
-overlay_files() { # $1 family -> hub files not shadowed by the leg, then leg files
-  local p
-  for p in "$HUB/overlay/$1"/*.patch; do [ -e "$p" ] && [ ! -e "$LG/overlay/$1/$(basename "$p")" ] && echo "$p"; done
-  for p in "$LG/overlay/$1"/*.patch; do [ -e "$p" ] && echo "$p"; done
-  return 0
-}
 apply_family() { # $1 family, $2 git dir; --check the whole family first (never half-applied)
   local p
-  while IFS= read -r p; do git -C "$2" apply --check -p1 "$p" || { echo "overlay --check failed: $p" >&2; exit 1; }; done < <(overlay_files "$1")
-  while IFS= read -r p; do git -C "$2" apply -p1 --whitespace=nowarn "$p"; done < <(overlay_files "$1")
+  for p in "$LG/overlay/$1"/*.patch; do git -C "$2" apply --check -p1 "$p" || { echo "overlay --check failed: $p" >&2; exit 1; }; done
+  for p in "$LG/overlay/$1"/*.patch; do git -C "$2" apply -p1 --whitespace=nowarn "$p"; done
 }
 apply_family nms "$WORK/canvas-server/src/minecraft/java"
 copy_core "$WORK/canvas-server/src/main/java"
-copy_tree "$HUB/paper-server/src/main/java" "$WORK/paper-server/src/main/java"
 copy_tree "$LG/paper-server/src/main/java" "$WORK/paper-server/src/main/java"
 apply_family paper "$WORK/paper-server"
 apply_family config "$WORK"
@@ -123,7 +115,6 @@ open(p, 'w').write(s)
 EOF
 rm -rf "$WORK/canvas-server/src/test/java/net/linear"
 if [ "$TESTS" = 1 ]; then
-  copy_tree "$HUB/tests" "$WORK/canvas-server/src/test/java"
   copy_tree "$LG/tests" "$WORK/canvas-server/src/test/java"
 fi
 echo "stage: canvas ready"

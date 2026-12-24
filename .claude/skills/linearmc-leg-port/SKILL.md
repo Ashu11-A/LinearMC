@@ -14,10 +14,10 @@ Order: **core first** (skill `linearmc-core-dev`) → Folia → Canvas → Horiz
 - Flush unlock (former shared 0011) is folded into `minecraft-0009` since Paper 26.3 rewrote `RegionFileStorage`.
 - Tests: `folia/tests/*.java` run through `LinearNmsTestSuite`, which uses `@SelectPackages` over `net.linear`, `net.minecraft.world.level.chunk.storage` and `net.minecraft.util.worldupdate`. A test outside those packages never runs.
 
-## Canvas fork (`versions/servers/26.3/canvasmc/` + `versions/servers/common/canvas/`)
+## Canvas fork (`versions/servers/26.3/canvasmc/`)
 
 - Overlay patches `overlay/{nms,paper,config}/<fqcn_with_underscores>.java.patch` apply with plain `git apply` after Canvas `applyAllPatches` (`scripts/stage.sh canvas` does both). The leg folder overrides the hub file of the same name. Some legacy overlay headers are one context line short; `git apply` tolerates that, so keep their counts as they are.
-- Plain files live in `paper-server/src/main/java/...`. Track them in `common/canvas/MANIFEST.txt` (sha256), which preflight checks.
+- Plain files live in `paper-server/src/main/java/...`.
 - Canvas patches the same `ChunkMap`/`ServerChunkCache`/`RegionShutdownThread`/`MinecraftServer` files. Re-check context after every Canvas build bump.
 - Config lives in Canvas world/global config, not `paper-world-defaults.yml`.
 

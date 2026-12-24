@@ -11,7 +11,7 @@ the same capabilities through three **legs**:
 | Leg | Where | Shape |
 | --- | --- | --- |
 | Folia fork 26.3 | `versions/servers/26.3/folia/` (+ `26.3/common/`) | paperweight patches (`minecraft-*`, `paper-*`) + tests |
-| CanvasMC fork 26.3 | `versions/servers/26.3/canvasmc/` (+ `versions/servers/common/canvas/`) | overlay patches + plain `paper-server` files |
+| CanvasMC fork 26.3 | `versions/servers/26.3/canvasmc/` | overlay patches + plain `paper-server` files |
 | Horizon plugin 1.0.0 | `versions/plugins/horizon/1.0.0/` | mixins (`src/main`) + Paper plugin (`src/plugin`); runs on Paper/Folia/Canvas 26.1–26.3 |
 
 All format, codec, flush, convert, config and command logic lives in

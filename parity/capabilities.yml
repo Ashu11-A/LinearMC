@@ -13,8 +13,8 @@ legs: [folia, canvas, horizon]
 aliases:
   "@F/": versions/servers/26.3/folia/patches/
   "@C/": versions/servers/26.3/canvasmc/
-  "@CH/": versions/servers/common/canvas/
-  "@CMD/": versions/servers/common/canvas/paper-server/src/main/java/io/papermc/paper/command/
+  "@CH/": versions/servers/26.3/canvasmc/
+  "@CMD/": versions/servers/26.3/canvasmc/paper-server/src/main/java/io/papermc/paper/command/
   "@H/": versions/plugins/horizon/1.0.0/src/
   "@HM/": versions/plugins/horizon/1.0.0/src/main/java/io/linearmc/horizon/
   "@HP/": versions/plugins/horizon/1.0.0/src/plugin/java/io/linearmc/horizon/
