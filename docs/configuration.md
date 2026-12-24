@@ -47,10 +47,10 @@ The first three settings are per world. The rest are global only.
 
 On the Canvas fork, the same keys live in Canvas' own files: the per-world
 ones in `config/canvas-worlds.yml` (and `<dimension>/canvas-patch.yml`)
-under `region-format`, the global ones in Canvas' global configuration
-under `linear` (camelCase: `flushFrequency`, `implementation`, `gridSize`,
-`saveOffMaxDuration`, `durablePlayerData`, `coupledSave.enabled`,
-`coupledSave.interval`, ...). Every `-Dlinearmc.*` override is named once in the boot log.
+under `region-format`, the global ones in `config/canvas-server.yml` under
+`linear`, with the same names as in the table (`flush-frequency`,
+`save-off-max-duration`, `coupled-save.enabled`, ...).
+Canvas ignores camelCase spellings such as `coupledSave` and uses the default. Every `-Dlinearmc.*` override is named once in the boot log.
 
 The format setting chooses the file extension of new region files:
 `ANVIL` (`.mca`) or `LINEAR` (`.linear`). `B_LINEAR` is still accepted so
