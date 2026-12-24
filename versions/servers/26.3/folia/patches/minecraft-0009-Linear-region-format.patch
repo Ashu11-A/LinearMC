@@ -236,7 +236,7 @@ index 4f52b4d4f1d64599435bb0c252764275e640b83e..8ea354842a3084b818909aea1a7d04b4
          this.lightEngine = this.chunkMap.getLightEngine();
          this.distanceManager = this.chunkMap.getDistanceManager();
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 3d352bb9b0606236d789a70897d7bec12bcf6846..e5b8a0adbbb43978fb460a53089ed876441721b5 100644
+index 0c3993cabba01bc84333d250b221f55aaf36832a..cfa8fe2a8151683cb93924662440ae52d55aa2da 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -696,7 +696,11 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -669,7 +669,7 @@ index bd4b488cdf7a386bc458fad2ae659b77e60962ad..46f4bd0e03bb014ea3aed819948a4508
          }
          // Paper end - rewrite chunk system
 diff --git a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
-index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e559b2daa3c 100644
+index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..6636e62bc56783218e6d4a6bef44cc6963ee96ed 100644
 --- a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
 +++ b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
 @@ -1,9 +1,11 @@
@@ -684,7 +684,7 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
  import java.nio.file.Files;
  import java.nio.file.Path;
  import java.util.Objects;
-@@ -15,24 +17,33 @@ import net.minecraft.nbt.NbtIo;
+@@ -15,24 +17,35 @@ import net.minecraft.nbt.NbtIo;
  import net.minecraft.nbt.StreamTagVisitor;
  import net.minecraft.util.ExceptionCollector;
  import net.minecraft.util.FileUtil;
@@ -709,6 +709,8 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
 +    public final RegionFileFormat format;
 +    public final int compressionLevel;
 +    public final boolean linearCrashOnBrokenSymlink;
++    // Linear - evicted regions whose close (flush) still runs outside the monitor. Guarded by this.
++    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet closingRegions = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
  
      // Paper start - rewrite chunk system
      private static final int REGION_SHIFT = 5;
@@ -721,7 +723,7 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
      }
  
      private boolean doesRegionFilePossiblyExist(final long position) {
-@@ -60,6 +71,29 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -60,6 +73,29 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
              }
          }
      }
@@ -751,7 +753,7 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
  
      @Override
      public final boolean moonrise$doesRegionFileNotExistNoIO(final int chunkX, final int chunkZ) {
-@@ -67,13 +101,17 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -67,13 +103,17 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
      }
  
      @Override
@@ -772,7 +774,7 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
          return this.getRegionFile(new ChunkPos(chunkX, chunkZ), false);
      }
  
-@@ -89,11 +127,48 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -89,11 +129,48 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
          }
  
          final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
@@ -823,7 +825,7 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
  
          try { // Paper - implement RegionFileSizeException
          try {
-@@ -106,7 +181,8 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -106,7 +183,8 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
              // note: it's OK if close() is called, as close() here will not issue a write to the RegionFile
              // see startWrite
              final int maxSize = RegionFile.MAX_CHUNK_SIZE / (1024 * 1024);
@@ -833,43 +835,91 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
              return new ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData(
                  compound, ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData.WriteResult.DELETE,
                  null, null
-@@ -123,9 +199,11 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -123,48 +201,49 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
      ) throws IOException {
          final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
          if (writeData.result() == ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData.WriteResult.DELETE) {
 -            final RegionFile regionFile = this.moonrise$getRegionFileIfExists(chunkX, chunkZ);
-+            final AbstractRegionFile regionFile = this.moonrise$getRegionFileIfExists(chunkX, chunkZ);
-             if (regionFile != null) {
+-            if (regionFile != null) {
 -                regionFile.clear(pos);
-+                // Linear - interface default clear: anvil deletes sectors, Linear clears
-+                // the slot (Linear override) or falls back to write-empty (absent on re-read).
-+                regionFile.clear(net.linear.ChunkKey.of(pos.x(), pos.z()));
-             } // else: didn't exist
+-            } // else: didn't exist
++            // Linear - interface default clear: anvil deletes sectors, Linear clears
++            // the slot (Linear override) or falls back to write-empty (absent on re-read).
++            this.linear$onOpenRegion(this.getRegionFile(pos, false), pos, false, null, (regionFile, at, unused) -> {
++                regionFile.clear(net.linear.ChunkKey.of(at.x(), at.z()));
++                return null;
++            }); // null region: didn't exist
  
              return;
-@@ -138,7 +216,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+         }
+ 
+-        writeData.write().run(this.getRegionFile(pos, true));
++        this.linear$onOpenRegion(this.getRegionFile(pos, true), pos, true, writeData, (regionFile, at, data) -> {
++            data.write().run(regionFile);
++            return null;
++        });
+     }
+ 
+     @Override
      public final ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData moonrise$readData(
          final int chunkX, final int chunkZ
      ) throws IOException {
 -        final RegionFile regionFile = this.moonrise$getRegionFileIfExists(chunkX, chunkZ);
-+        final AbstractRegionFile regionFile = this.moonrise$getRegionFileIfExists(chunkX, chunkZ);
- 
-         // retrieve the count after reading under the regionfile lock, so that it matches the header the data was read with
-         final int recalculateCount;
-@@ -148,8 +226,10 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
-             input = null;
-         } else {
+-
+-        // retrieve the count after reading under the regionfile lock, so that it matches the header the data was read with
+-        final int recalculateCount;
+-        final DataInputStream input;
+-        if (regionFile == null) {
+-            recalculateCount = 0;
+-            input = null;
+-        } else {
++        final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
++        final ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData ret = this.linear$onOpenRegion(this.getRegionFile(pos, false), pos, false, null, (regionFile, at, unused) -> {
++            // retrieve the count after reading under the regionfile lock, so that it matches the header the data was read with
              synchronized (regionFile) {
 -                input = regionFile.getChunkDataInputStream(new ChunkPos(chunkX, chunkZ));
 -                recalculateCount = ((ca.spottedleaf.moonrise.patches.chunk_system.storage.ChunkSystemRegionFile)regionFile).moonrise$getRecalculateCount();
-+                input = regionFile.getChunkDataInputStream(net.linear.ChunkKey.of(chunkX, chunkZ));
-+                recalculateCount = regionFile instanceof RegionFile
++                final DataInputStream input = regionFile.getChunkDataInputStream(net.linear.ChunkKey.of(at.x(), at.z()));
++                final int recalculateCount = regionFile instanceof RegionFile
 +                    ? ((ca.spottedleaf.moonrise.patches.chunk_system.storage.ChunkSystemRegionFile) regionFile).moonrise$getRecalculateCount()
 +                    : 0; // Linear payloads carry no sector header to recalculate
++                return new ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData(
++                    input == null ? ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData.ReadResult.NO_DATA : ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData.ReadResult.HAS_DATA,
++                    input, null, recalculateCount
++                );
              }
+-        }
++        });
+ 
+-        if (input == null) {
++        if (ret == null) {
+             return new ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData(
+-                ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData.ReadResult.NO_DATA, null, null, recalculateCount
++                ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData.ReadResult.NO_DATA, null, null, 0
+             );
          }
  
-@@ -196,9 +276,16 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+-        final ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData ret = new ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData(
+-            ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData.ReadResult.HAS_DATA, input, null, recalculateCount
+-        );
+-
+-        if (!(input instanceof ca.spottedleaf.moonrise.patches.chunk_system.util.stream.ExternalChunkStreamMarker)) {
+-            // internal stream, which is fully read
++        if (!(ret.input() instanceof ca.spottedleaf.moonrise.patches.chunk_system.util.stream.ExternalChunkStreamMarker)) {
++            // no data, or an internal stream, which is fully read
+             return ret;
+         }
+ 
+@@ -176,7 +255,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+         }
+ 
+         return new ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData(
+-            ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData.ReadResult.SYNC_READ, null, syncRead, recalculateCount
++            ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData.ReadResult.SYNC_READ, null, syncRead, ret.recalculateCount()
+         );
+     }
+ 
+@@ -196,9 +275,16 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
              return ret;
          }
  
@@ -889,7 +939,7 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
              return null;
          }
  
-@@ -208,88 +295,239 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -208,88 +294,294 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
              return ret;
          }
  
@@ -934,8 +984,17 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
          this.sync = sync;
          this.info = info;
 +        linear$wireCoreSeams();
-+    }
-+
+     }
+ 
+-    private @Nullable RegionFile getRegionFile(final ChunkPos pos, final boolean create) throws IOException {
+-        // Paper start - rewrite chunk system
+-        synchronized (this) {
+-            final long key = ChunkPos.pack(pos.x() >> REGION_SHIFT, pos.z() >> REGION_SHIFT);
+-
+-            final Optional<RegionFile> cached = this.regionCache.getAndMoveToFirst(key);
+-            if (cached != null) {
+-                if (cached.isPresent()) {
+-                    return cached.get();
 +    // Linear - wires the NMS-free core seams to live Paper config. Idempotent
 +    // (plain setter assignment); runs once per storage construction so the
 +    // converter trigger path (which may run before any world storage exists)
@@ -1004,7 +1063,10 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
 +                final Path parent = path.toAbsolutePath().getParent();
 +                if (parent == null) {
 +                    return true;
-+                }
+                 }
+-
+-                if (!create) {
+-                    return null;
 +                return net.linear.LinearFlushCoordinator.isFolderDirty(parent);
 +            } catch (RuntimeException skipped) {
 +                return true;
@@ -1020,66 +1082,94 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
 +                final Path parent = path.toAbsolutePath().getParent();
 +                if (parent == null) {
 +                    return true;
-+                }
+                 }
 +                return net.linear.LinearFlushCoordinator.isFolderDirty(parent);
 +            } catch (RuntimeException skipped) {
 +                return true;
-+            }
+             }
 +        });
-     }
++    }
  
--    private @Nullable RegionFile getRegionFile(final ChunkPos pos, final boolean create) throws IOException {
-+    private @Nullable AbstractRegionFile getRegionFile(final ChunkPos pos, final boolean create) throws IOException { // Linear - widened
-         // Paper start - rewrite chunk system
-+        // eviction close outside the monitor (same rationale
-+        // as moonrise$getRegionFileIfExists above: level-22 close is a full
-+        // rewrite blocking all I/O on this folder).
-+        AbstractRegionFile evicted = null;
-+        final AbstractRegionFile ret;
-         synchronized (this) {
-             final long key = ChunkPos.pack(pos.x() >> REGION_SHIFT, pos.z() >> REGION_SHIFT);
- 
--            final Optional<RegionFile> cached = this.regionCache.getAndMoveToFirst(key);
--            if (cached != null) {
--                if (cached.isPresent()) {
--                    return cached.get();
--                }
--
--                if (!create) {
--                    return null;
--                }
-+            final Optional<AbstractRegionFile> cached = this.regionCache.getAndMoveToFirst(key);
-+            if (cached != null && cached.isPresent()) {
-+                return cached.get();
-             }
--
 -            if (!create && !this.doesRegionFilePossiblyExist(key)) {
-+            if (cached != null && !create) {
-                 return null;
+-                return null;
++    // Linear - a region reopened before its eviction close ends would load the old file, and its next
++    // flush would overwrite the chunks of that close. Caller holds the monitor; wait() releases it, so
++    // the closing thread and every other region go on.
++    private void linear$awaitEvictionClose(final long key) {
++        boolean interrupted = false;
++        while (this.closingRegions.contains(key)) {
++            try {
++                this.wait();
++            } catch (final InterruptedException ex) {
++                interrupted = true;
              }
++        }
++        if (interrupted) {
++            Thread.currentThread().interrupt();
++        }
++    }
  
 -            final Path regionPath = this.folder.resolve(getRegionFileName(pos.x(), pos.z()));
--
++    // Linear - one step on a region handle. Pass lambdas that capture nothing: they allocate nothing.
++    @FunctionalInterface
++    private interface LinearRegionOp<A, R> {
++        R run(AbstractRegionFile region, ChunkPos pos, A arg) throws IOException;
++    }
+ 
 -            if (!create && !Files.isRegularFile(regionPath)) {
 -                // unlike vanilla, do not cache Optional.empty() here: missing regions are tracked in
 -                // nonExistingRegionFiles so that a read miss cannot evict a live RegionFile from the cache
 -                this.markNonExisting(key);
-+            if (!create && !this.doesRegionFilePossiblyExist(key)) {
++    // Linear - a handle is looked up under the monitor and used outside it, so another thread can evict and
++    // close it in between. A closed Linear file rejects the step before it changes anything: look the region
++    // up again (which waits for the eviction close) and repeat. The same handle again means the storage itself
++    // was closed. Anvil never throws this exception. Returns null without a region.
++    private <A, R> @Nullable R linear$onOpenRegion(
++        @Nullable AbstractRegionFile region, final ChunkPos pos, final boolean create, final A arg, final LinearRegionOp<A, R> op
++    ) throws IOException {
++        while (region != null) {
++            try {
++                return op.run(region, pos, arg);
++            } catch (final net.linear.ClosedRegionFileException closed) {
++                final AbstractRegionFile reopened = this.getRegionFile(pos, create);
++                if (reopened == region) {
++                    throw closed;
++                }
++                region = reopened;
++            }
++        }
++        return null;
++    }
++
++    private @Nullable AbstractRegionFile getRegionFile(final ChunkPos pos, final boolean create) throws IOException { // Linear - widened
++        // Paper start - rewrite chunk system
++        // eviction close outside the monitor (same rationale
++        // as moonrise$getRegionFileIfExists above: level-22 close is a full
++        // rewrite blocking all I/O on this folder).
++        AbstractRegionFile evicted = null;
++        long evictedKey = 0L;
++        final AbstractRegionFile ret;
++        synchronized (this) {
++            final long key = ChunkPos.pack(pos.x() >> REGION_SHIFT, pos.z() >> REGION_SHIFT);
++            this.linear$awaitEvictionClose(key);
++
++            final Optional<AbstractRegionFile> cached = this.regionCache.getAndMoveToFirst(key);
++            if (cached != null && cached.isPresent()) {
++                return cached.get();
++            }
++            if (cached != null && !create) {
                  return null;
              }
  
-             final int cacheSize = io.papermc.paper.configuration.GlobalConfiguration.get() == null ? 256 : io.papermc.paper.configuration.GlobalConfiguration.get().misc.regionFileCacheSize; // Paper - Sanitise RegionFileCache and make configurable - Config not available during initial FileFixerUpper run
+-            final int cacheSize = io.papermc.paper.configuration.GlobalConfiguration.get() == null ? 256 : io.papermc.paper.configuration.GlobalConfiguration.get().misc.regionFileCacheSize; // Paper - Sanitise RegionFileCache and make configurable - Config not available during initial FileFixerUpper run
++            if (!create && !this.doesRegionFilePossiblyExist(key)) {
++                return null;
++            }
  
-             if (this.regionCache.size() >= cacheSize) {
+-            if (this.regionCache.size() >= cacheSize) {
 -                final Optional<RegionFile> evicted = this.regionCache.removeLast();
 -                if (evicted.isPresent()) {
 -                    evicted.get().close();
-+                final Optional<AbstractRegionFile> evictedOpt = this.regionCache.removeLast(); // close outside (see below)
-+                if (evictedOpt != null && evictedOpt.isPresent()) {
-+                    evicted = evictedOpt.get();
-                 }
-             }
- 
 +            final Path regionPath;
 +            if (create) {
 +                // Linear - an existing region keeps its file; else the configured format (core-owned).
@@ -1096,26 +1186,44 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
 +                    // nonExistingRegionFiles so that a read miss cannot evict a live RegionFile from the cache
 +                    this.markNonExisting(key);
 +                    return null;
-+                }
+                 }
 +                regionPath = probed;
-+            }
-+
+             }
+ 
              this.createRegionFile(key);
  
              FileUtil.createDirectoriesSafe(this.folder);
  
 -            final RegionFile ret = new RegionFile(this.info, regionPath, this.folder, this.sync);
--
--            this.regionCache.putAndMoveToFirst(key, Optional.of(ret));
 +            this.guardAgainstBrokenSymlinks(regionPath); // Linear - probe/create call site (covers the 26.2 existingOnly + write-path sites)
 +            AbstractRegionFile opened = AbstractRegionFileFactory.get(regionPath, this.info, this.folder, this.sync, this.compressionLevel); // Linear - factory dispatch
  
+-            this.regionCache.putAndMoveToFirst(key, Optional.of(ret));
++            // Linear - evict only once the open succeeded: a return or throw after it would leave the evicted region unclosed
++            final int cacheSize = io.papermc.paper.configuration.GlobalConfiguration.get() == null ? 256 : io.papermc.paper.configuration.GlobalConfiguration.get().misc.regionFileCacheSize; // Paper - Sanitise RegionFileCache and make configurable - Config not available during initial FileFixerUpper run
+ 
 -            return ret;
++            if (this.regionCache.size() >= cacheSize) {
++                evictedKey = this.regionCache.lastLongKey();
++                final Optional<AbstractRegionFile> evictedOpt = this.regionCache.removeLast(); // close outside (see below)
++                if (evictedOpt != null && evictedOpt.isPresent()) {
++                    evicted = evictedOpt.get();
++                    this.closingRegions.add(evictedKey);
++                }
++            }
++
 +            this.regionCache.putAndMoveToFirst(key, Optional.of(opened));
 +            ret = opened;
 +        }
 +        if (evicted != null) {
-+            evicted.close(); // unlocked
++            try {
++                evicted.close(); // unlocked
++            } finally {
++                synchronized (this) {
++                    this.closingRegions.remove(evictedKey);
++                    this.notifyAll();
++                }
++            }
          }
 +        return ret;
          // Paper end - rewrite chunk system
@@ -1136,20 +1244,19 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
 +        // Linear start - Linear has no oversized sidecars and no recalculable header,
 +        // so it takes a direct NBT path; the anvil body below is unchanged.
 +        if (!(region instanceof RegionFile anvil)) {
-+            try (DataInputStream regionChunkInputStream = region.getChunkDataInputStream(net.linear.ChunkKey.of(pos.x(), pos.z()))) {
-+                if (regionChunkInputStream == null) {
++            final CompoundTag tag = this.linear$onOpenRegion(region, pos, false, null, (file, at, unused) -> {
++                try (DataInputStream regionChunkInputStream = file.getChunkDataInputStream(net.linear.ChunkKey.of(at.x(), at.z()))) {
++                    return regionChunkInputStream == null ? null : NbtIo.read(regionChunkInputStream);
++                }
++            });
++            if (tag != null && ca.spottedleaf.moonrise.patches.chunk_system.storage.RegionFileRecovery.isChunkStorage(this.info)) {
++                ChunkPos headerChunkPos = ca.spottedleaf.moonrise.patches.chunk_system.storage.RegionFileRecovery.getChunkCoordinate(tag);
++                if (!headerChunkPos.equals(pos)) {
++                    LOGGER.error("Attempting to read chunk data at {} but got chunk data for {} instead! Linear region files cannot be recalculated, regenerating chunk {}", pos, headerChunkPos, pos);
 +                    return null;
 +                }
-+                CompoundTag tag = NbtIo.read(regionChunkInputStream);
-+                if (tag != null && ca.spottedleaf.moonrise.patches.chunk_system.storage.RegionFileRecovery.isChunkStorage(this.info)) {
-+                    ChunkPos headerChunkPos = ca.spottedleaf.moonrise.patches.chunk_system.storage.RegionFileRecovery.getChunkCoordinate(tag);
-+                    if (!headerChunkPos.equals(pos)) {
-+                        LOGGER.error("Attempting to read chunk data at {} but got chunk data for {} instead! Linear region files cannot be recalculated, regenerating chunk {}", pos, headerChunkPos, pos);
-+                        return null;
-+                    }
-+                }
-+                return tag;
 +            }
++            return tag;
 +        }
 +        // Linear end
 +
@@ -1160,7 +1267,7 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
              serialisedChunkData = regionChunkInputStream == null ? null : ca.spottedleaf.moonrise.patches.nbt_rw.FastNBTParser.nbtIoRead(regionChunkInputStream);
          }
  
-@@ -302,28 +540,28 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -302,33 +594,34 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
              return serialisedChunkData;
          }
  
@@ -1190,14 +1297,23 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
  
      public void scanChunk(final ChunkPos pos, final StreamTagVisitor scanner) throws IOException {
 -        RegionFile region = this.getRegionFile(pos, false);
-+        AbstractRegionFile region = this.getRegionFile(pos, false); // Linear - widened (scan path is format-agnostic)
-         if (region != null) {
+-        if (region != null) {
 -            try (DataInputStream regionChunkInputStream = region.getChunkDataInputStream(pos)) {
-+            try (DataInputStream regionChunkInputStream = region.getChunkDataInputStream(net.linear.ChunkKey.of(pos.x(), pos.z()))) {
++        AbstractRegionFile region = this.getRegionFile(pos, false); // Linear - widened (scan path is format-agnostic)
++        this.linear$onOpenRegion(region, pos, false, scanner, (file, at, visitor) -> {
++            try (DataInputStream regionChunkInputStream = file.getChunkDataInputStream(net.linear.ChunkKey.of(at.x(), at.z()))) {
                  if (regionChunkInputStream != null) {
-                     NbtIo.parse(regionChunkInputStream, scanner, NbtAccounter.unlimitedHeap());
+-                    NbtIo.parse(regionChunkInputStream, scanner, NbtAccounter.unlimitedHeap());
++                    NbtIo.parse(regionChunkInputStream, visitor, NbtAccounter.unlimitedHeap());
                  }
-@@ -339,22 +577,46 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+             }
+-        }
++            return null;
++        });
+     }
+ 
+     public void write(final ChunkPos pos, final @Nullable CompoundTag value) throws IOException {
+@@ -339,22 +632,55 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
          }
          // Paper end - rewrite chunk system
          if (!SharedConstants.DEBUG_DONT_SAVE_WORLD) {
@@ -1206,7 +1322,10 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
              if (value == null) {
 -                region.clear(pos);
 -            } else {
-+                region.clear(net.linear.ChunkKey.of(pos.x(), pos.z())); // Linear - interface default: anvil deletes sectors, linear clears the slot
++                this.linear$onOpenRegion(region, pos, true, null, (file, at, unused) -> {
++                    file.clear(net.linear.ChunkKey.of(at.x(), at.z())); // Linear - interface default: anvil deletes sectors, linear clears the slot
++                    return null;
++                });
 +            } else if (region instanceof RegionFile anvil) {
                  // Paper - Only write if successful
 -                DataOutputStream output = region.getChunkDataOutputStream(pos);
@@ -1236,21 +1355,27 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
 +                // catch(RegionFileSizeException) arm). The slot clear persists on
 +                // the next flushDirty()/eviction (deferred linear durability).
 +                if (net.linear.io.LinearWritePath.oversized(linearStaged)) {
-+                    region.clear(net.linear.ChunkKey.of(pos.x(), pos.z()));
++                    final AbstractRegionFile cleared = this.linear$onOpenRegion(region, pos, true, null, (file, at, unused) -> {
++                        file.clear(net.linear.ChunkKey.of(at.x(), at.z()));
++                        return file;
++                    });
 +                    final int maxSize = net.linear.LinearRegionFile.MAX_CHUNK_SIZE / (1024 * 1024);
 +                    LOGGER.error("Chunk at (" + pos.x() + "," + pos.z() + ") in regionfile '" + this.folder.resolve(getRegionFileName(pos.x(), pos.z(), this.format)) + "' exceeds max size of " + maxSize + "MiB, it has been deleted from disk.");
-+                    LinearFlushCoordinator.forFolder(this.folder).markDirty(region);
++                    LinearFlushCoordinator.forFolder(this.folder).markDirty(cleared);
 +                } else {
 +                    // Linear - defensive capture owned by core (LinearWritePath.copyOf).
 +                    final ByteBuffer linearBytes = net.linear.io.LinearWritePath.copyOf(linearStaged);
 +                    JvmProfiler.INSTANCE.onRegionFileWrite(this.info, pos, RegionFileVersion.DEFAULT, linearBytes.remaining());
-+                    region.write(net.linear.ChunkKey.of(pos.x(), pos.z()), linearBytes);
-+                    LinearFlushCoordinator.forFolder(this.folder).markDirty(region);
++                    final AbstractRegionFile written = this.linear$onOpenRegion(region, pos, true, linearBytes, (file, at, bytes) -> {
++                        file.write(net.linear.ChunkKey.of(at.x(), at.z()), bytes);
++                        return file;
++                    });
++                    LinearFlushCoordinator.forFolder(this.folder).markDirty(written);
 +                }
              }
          }
      }
-@@ -362,39 +624,80 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -362,39 +688,83 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
      @Override
      public void close() throws IOException {
          // Paper start - rewrite chunk system
@@ -1264,6 +1389,9 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..eeeb5f237baa6fd253ee3830d3c81e55
          synchronized (this) {
 -            final ExceptionCollector<IOException> exceptionCollector = new ExceptionCollector<>();
 -            for (final Optional<RegionFile> entry : this.regionCache.values()) {
++            for (final long key : this.closingRegions.toLongArray()) {
++                this.linear$awaitEvictionClose(key); // the files may be reopened once this returns
++            }
 +            snapshot = new java.util.ArrayList<>(this.regionCache.size());
 +            for (final Optional<AbstractRegionFile> entry : this.regionCache.values()) {
                  if (entry.isEmpty()) {

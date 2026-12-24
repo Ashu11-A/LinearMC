@@ -20,10 +20,10 @@ coordinator with per-file views; RegionFileStorage delegates to the
 coordinator and holds zero new fields.
 
 diff --git a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
-index eeeb5f237baa6fd253ee3830d3c81e559b2daa3c..e7279321ca50ed7a1b6b607caeff1a68fee60329 100644
+index 6636e62bc56783218e6d4a6bef44cc6963ee96ed..4654009f6ea778337f166789339a301dc554e6fb 100644
 --- a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
 +++ b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
-@@ -145,6 +145,10 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -147,6 +147,10 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
              // matters: throwing later in finishWrite sets failedWrite and retries
              // forever via scheduleWriteCompress (MoonriseRegionFileIO.runWriteIO).
              if (net.linear.io.LinearWritePath.oversized(linearStaged)) {
@@ -34,7 +34,7 @@ index eeeb5f237baa6fd253ee3830d3c81e559b2daa3c..e7279321ca50ed7a1b6b607caeff1a68
                  final int maxSize = net.linear.LinearRegionFile.MAX_CHUNK_SIZE / (1024 * 1024);
                  LOGGER.error("Chunk at (" + chunkX + "," + chunkZ + ") in regionfile '" + this.folder.resolve(getRegionFileName(chunkX, chunkZ, this.format)) + "' exceeds max size of " + maxSize + "MiB, it has been deleted from disk.");
                  return new ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData(
-@@ -439,9 +443,20 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -484,9 +488,20 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
  
              final Optional<AbstractRegionFile> cached = this.regionCache.getAndMoveToFirst(key);
              if (cached != null && cached.isPresent()) {
@@ -56,7 +56,7 @@ index eeeb5f237baa6fd253ee3830d3c81e559b2daa3c..e7279321ca50ed7a1b6b607caeff1a68
                  return null;
              }
  
-@@ -606,6 +621,10 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -664,6 +679,10 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
                  // catch(RegionFileSizeException) arm). The slot clear persists on
                  // the next flushDirty()/eviction (deferred linear durability).
                  if (net.linear.io.LinearWritePath.oversized(linearStaged)) {
@@ -64,6 +64,6 @@ index eeeb5f237baa6fd253ee3830d3c81e559b2daa3c..e7279321ca50ed7a1b6b607caeff1a68
 +                        LinearFlushCoordinator.forFolder(this.folder).reportOversizeReject();
 +                    } catch (RuntimeException ignored) {
 +                    }
-                     region.clear(net.linear.ChunkKey.of(pos.x(), pos.z()));
-                     final int maxSize = net.linear.LinearRegionFile.MAX_CHUNK_SIZE / (1024 * 1024);
-                     LOGGER.error("Chunk at (" + pos.x() + "," + pos.z() + ") in regionfile '" + this.folder.resolve(getRegionFileName(pos.x(), pos.z(), this.format)) + "' exceeds max size of " + maxSize + "MiB, it has been deleted from disk.");
+                     final AbstractRegionFile cleared = this.linear$onOpenRegion(region, pos, true, null, (file, at, unused) -> {
+                         file.clear(net.linear.ChunkKey.of(at.x(), at.z()));
+                         return file;
