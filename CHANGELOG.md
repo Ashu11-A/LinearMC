@@ -62,6 +62,10 @@ noted. No new command, permission or config key.
 - Folia and CanvasMC forks: a failed open no longer leaves the evicted region
   unclosed.
 
+### Dependencies
+- LZ4 is now `at.yawk.lz4:lz4-java` 1.10.1 instead of `org.lz4:lz4-java` 1.8.0
+  (CVE-2025-12183, CVE-2025-66566). Existing files read as before.
+
 ### Upgrade notes (behaviour changes)
 - Startup conversion now reports FAILED, which stops the server, when a
   `.b_linear.swp` without its master holds chunks that differ from the

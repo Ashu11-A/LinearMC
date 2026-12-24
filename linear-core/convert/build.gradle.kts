@@ -5,5 +5,5 @@ dependencies {
     implementation("org.slf4j:slf4j-api:2.0.17")
     // ConverterPumpkinTest builds LZ4 fixtures directly; the codec dependency
     // is implementation-scoped, so the test classpath needs the same coordinate.
-    testImplementation("org.lz4:lz4-java:1.8.0")
+    testImplementation("at.yawk.lz4:lz4-java:1.10.1")
 }

@@ -77,23 +77,16 @@ dependencies {
         exclude(group = "com.mojang", module = "logging")
         exclude(group = "org.apache.logging.log4j")
     }
-    includeLibrary("org.lz4:lz4-java:1.8.0")
+    // Same version as the 26.x hosts ship: their copy is loaded first.
+    includeLibrary("at.yawk.lz4:lz4-java:1.10.1")
     includeLibrary("net.openhft:zero-allocation-hashing:2026.0")
     compileOnly("org.jspecify:jspecify:1.0.0")
     // Horizon runtime API: exactly one file required (runServer wiring).
     horizon.horizonApi("1.0.0+90")
     // Regression tests for the payload codec (NMS-free; plain JUnit).
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
-    testImplementation("org.lz4:lz4-java:1.8.0")
+    testImplementation("at.yawk.lz4:lz4-java:1.10.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-}
-
-configurations.all {
-    // codec needs org.lz4:lz4-java (same net.jpountz API as the dev
-    // bundle's at.yawk fork); pin the core's copy so JiJ embeds one lz4.
-    resolutionStrategy.capabilitiesResolution.withCapability("org.lz4:lz4-java") {
-        select("org.lz4:lz4-java:1.8.0")
-    }
 }
 
 tasks.named<Test>("test") {
