@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.atomic.LongAccumulator;
 import java.util.concurrent.atomic.LongAdder;
@@ -90,6 +91,8 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
     private int hashSeed = DEFAULT_SEED;
 
     private FileChannel swapChannel;
+    /** LZ4 sectors of a read-only view, merged at open; {@code null} for a normal open. */
+    private byte[][] view;
     private volatile boolean dirty;
     private volatile boolean closed;
     /**
@@ -141,6 +144,27 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
         this.load();
     }
 
+    /**
+     * Opens a read-only view of the region: the same merge of master and swap
+     * as a normal open, held in memory. Neither file is created, repaired,
+     * flushed, moved or pruned, so it is safe beside a live handle. An
+     * unreadable master is copied to the conflicts folder, as in a normal
+     * open. A damaged swap sector without a master copy stays listed and
+     * reading it throws.
+     */
+    public static BufferedLinearRegionFile linear$openReadOnly(final Path file) throws IOException {
+        return new BufferedLinearRegionFile(file);
+    }
+
+    private BufferedLinearRegionFile(final Path file) throws IOException {
+        this.file = Objects.requireNonNull(file, "file");
+        this.compressionLevel = RegionFileFormat.DEFAULT_COMPRESSION_LEVEL;
+        this.parentDir = file.toAbsolutePath().getParent();
+        this.swapPath = this.file.resolveSibling(this.file.getFileName() + ".swp");
+        this.view = new byte[1024][];
+        this.load();
+    }
+
     /** Per-file timing view (same shape as {@link LinearRegionFile#linear$stats}). */
     public LinearRegionTimings.LinearRegionStats linear$stats() {
         return new LinearRegionTimings.LinearRegionStats(
@@ -154,11 +178,19 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
     public DataInputStream getChunkDataInputStream(final long chunk) throws IOException {
         final long startNanos = System.nanoTime();
         try {
-            ensureOpen();
             final int index = slotIndex(chunk);
             final byte[] outer;
             this.slotLock.lock();
             try {
+                ensureOpen(); // under the lock: close() ends the swap channel
+                if (this.view != null) {
+                    if (this.view[index] == null && this.sectorLive[index]) {
+                        throw new IOException("Damaged swap sector without a master copy in slot " + index
+                            + " of " + this.swapPath);
+                    }
+                    return this.view[index] == null ? null : new DataInputStream(
+                        LinearDirectStreams.wrap(ByteBuffer.wrap(decodeOuter(this.view[index], index))));
+                }
                 if (!this.sectorLive[index] || this.sectorLength[index] <= 0) {
                     return null;
                 }
@@ -193,6 +225,9 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
         final long startNanos = System.nanoTime();
         try {
             ensureOpen();
+            if (this.view != null) {
+                throw new IOException("Read-only view of " + this.file);
+            }
             Objects.requireNonNull(buf, "buf");
             final int index = slotIndex(chunk);
             final int size = buf.remaining();
@@ -247,11 +282,11 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
 
     @Override
     public boolean hasChunk(final long chunk) {
-        if (this.closed) {
-            throw new IllegalStateException("BufferedLinearRegionFile is closed: " + this.file);
-        }
         this.slotLock.lock();
         try {
+            if (this.closed) {
+                throw new IllegalStateException("BufferedLinearRegionFile is closed: " + this.file);
+            }
             return this.sectorLive[slotIndex(chunk)];
         } finally {
             this.slotLock.unlock();
@@ -263,10 +298,16 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
         this.write(chunk, ByteBuffer.allocate(0));
     }
 
+    /** Waits for a racing close, then throws (see {@link LinearRegionFile#flush()}). */
     @Override
     public void flush() throws IOException {
-        ensureOpen();
-        this.doFlush();
+        this.flushGuard.lock();
+        try {
+            ensureOpen();
+            this.doFlush();
+        } finally {
+            this.flushGuard.unlock();
+        }
     }
 
     /**
@@ -295,8 +336,19 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
         }
     }
 
+    /** Same guard rule as {@link LinearRegionFile#close()}: a write is drained here or rejected. */
     @Override
     public void close() throws IOException {
+        this.flushGuard.lock();
+        try {
+            this.drainAndClose();
+        } finally {
+            this.flushGuard.unlock();
+        }
+    }
+
+    /** Caller holds {@code flushGuard}. */
+    private void drainAndClose() throws IOException {
         this.slotLock.lock();
         try {
             if (this.closed) {
@@ -305,6 +357,9 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
                 }
             } else {
                 this.closed = true;
+            }
+            if (this.view != null) {
+                return;
             }
             // Terminal drain: the swap is pruned right after, so the flush
             // below skips its compact pass (see doFlush).
@@ -553,7 +608,7 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
     /**
      * Auto-compacts the swap when spare exceeds 1 MiB and 60% of live bytes:
      * rewrites live sectors sequentially from the header end into a tmp file
-     * and moves it over the swap. Caller holds {@code slotLock}.
+     * (with their new offsets in its table) and moves it over the swap. Caller holds {@code slotLock}.
      */
     private void maybeCompactLocked() throws IOException {
         long liveBytes = 0L;
@@ -577,15 +632,21 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
         }
         long[] newOffset = new long[1024];
         long cursor = SWAP_HEADER_SIZE;
+        for (int i = 0; i < 1024; i++) {
+            if (live[i] != null) {
+                newOffset[i] = cursor;
+                cursor += live[i].length;
+            }
+        }
         try (FileChannel out = FileChannel.open(compactTmp, StandardOpenOption.CREATE,
                 StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
-            ByteBuffer header = encodeSwapHeader(cursor + totalLive(live));
-            LinearDirectStreams.writeFully(out, header);
+            // The move below publishes table and payloads together: the table
+            // must already hold the new offsets.
+            LinearDirectStreams.writeFully(out, BufferedSwapFile.encodeSwapHeader(cursor, this.hashSeed,
+                newOffset, this.sectorLength, this.sectorLive));
             for (int i = 0; i < 1024; i++) {
                 if (live[i] != null) {
-                    newOffset[i] = cursor;
                     LinearDirectStreams.writeFully(out, ByteBuffer.wrap(live[i]));
-                    cursor += live[i].length;
                 }
             }
             out.force(true);
@@ -625,7 +686,6 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
             }
         }
         this.acquiredIndex = cursor;
-        writeSwapHeadersLocked(true);
     }
 
     /** Compact executions (test-visible; see {@code closing}). */
@@ -633,19 +693,13 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
         return this.compactCount.sum();
     }
 
-    private static long totalLive(byte[][] live) {
-        long total = 0L;
-        for (byte[] b : live) {
-            if (b != null) {
-                total += b.length;
-            }
-        }
-        return total;
-    }
-
     private void load() throws IOException {
         final long startNanos = System.nanoTime();
         try {
+            if (this.view != null) {
+                loadView();
+                return;
+            }
             // Crash orphans from a killed flush/compact (master .tmp forced
             // but unmoved, compact staging): the master is old truth and the
             // swap table decides, so neither tmp may survive to confuse a
@@ -702,23 +756,36 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
                     masterCorrupt = true;
                 }
             }
-            // Repair-on-open: verify every live swap sector; torn slots fall
-            // back to the master envelope, and master-only slots are absorbed
-            // into the swap. Afterwards the swap is fully verified.
+            // Repair-on-open: verify every live swap sector; torn slots and
+            // slots older than the master fall back to the master envelope,
+            // and master-only slots are absorbed into the swap. Afterwards the
+            // swap is fully verified.
+            byte[][] sectors = readVerifiedSectors();
+            long[] offsets = this.sectorOffset.clone();
+            for (int i = 0; i < 1024; i++) {
+                if (this.sectorLive[i] && (masterEnvelopes == null || masterEnvelopes[i] == null)
+                        && !swapWins(sectors, offsets, masterEnvelopes, i)) {
+                    // Dropped below: keep the bytes, once per open.
+                    LinearRegionFile.preserveConflictCopyOf(this.swapPath, this.parentDir,
+                        new IOException("damaged swap sector without a master copy in slot " + i));
+                    break;
+                }
+            }
             boolean repaired = false;
+            boolean swapAhead = false;
             for (int i = 0; i < 1024; i++) {
                 byte[] master = masterEnvelopes == null ? null : masterEnvelopes[i];
                 if (this.sectorLive[i] && this.sectorLength[i] > 0) {
-                    if (!verifySector(i)) {
-                        if (master != null) {
-                            storeVerifiedEnvelope(i, master);
-                            repaired = true;
-                        } else {
-                            this.sectorLive[i] = false;
-                            this.sectorLength[i] = 0L;
-                            repaired = true;
-                            LOGGER.warn("Dropping unverifiable sector {} of {} (no master copy)", i, this.file);
-                        }
+                    if (swapWins(sectors, offsets, masterEnvelopes, i)) {
+                        swapAhead |= !Arrays.equals(sectors[i], master);
+                    } else if (master != null) {
+                        storeVerifiedEnvelope(i, master);
+                        repaired = true;
+                    } else {
+                        this.sectorLive[i] = false;
+                        this.sectorLength[i] = 0L;
+                        repaired = true;
+                        LOGGER.warn("Dropping unverifiable sector {} of {} (no master copy)", i, this.file);
                     }
                 } else if (master != null) {
                     storeVerifiedEnvelope(i, master);
@@ -739,9 +806,9 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
                 Files.deleteIfExists(this.swapPath);
                 this.swapChannel = FileChannel.open(swapPath, StandardOpenOption.CREATE,
                     StandardOpenOption.READ, StandardOpenOption.WRITE);
-                java.util.Arrays.fill(this.sectorOffset, 0L);
-                java.util.Arrays.fill(this.sectorLength, 0L);
-                java.util.Arrays.fill(this.sectorLive, false);
+                Arrays.fill(this.sectorOffset, 0L);
+                Arrays.fill(this.sectorLength, 0L);
+                Arrays.fill(this.sectorLive, false);
                 this.acquiredIndex = SWAP_HEADER_SIZE;
                 writeSwapHeadersLocked(false);
                 this.swapHusk = true;
@@ -762,21 +829,16 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
                 LOGGER.warn("Opened {} with {} swap sector(s) despite unreadable master;"
                     + " master heals on next flush", this.file, liveCount);
             }
+            // A clean close prunes the swap, so a sector that beat the master
+            // (or has no master copy) must reach the master first: report
+            // dirty to force a flush.
             this.slotLock.lock();
-            boolean swapOnly = false;
             try {
-                // Swap-only state (killed before the first master flush, or
-                // master unreadable with live swap sectors): the swap holds
-                // the only verifiable copy, so force a master
-                // materialization on the next flush instead of reporting
-                // clean. Without this, a clean close would prune the sole
-                // copy (see close()).
-                swapOnly = hasLiveSectors() && (!masterExisted || masterCorrupt);
-                this.dirty = swapOnly;
+                this.dirty = swapAhead;
             } finally {
                 this.slotLock.unlock();
             }
-            if (swapOnly) {
+            if (swapAhead) {
                 reportDirty();
             }
         } finally {
@@ -790,6 +852,46 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
                 }
             } catch (RuntimeException ignored) {
             }
+        }
+    }
+
+    /**
+     * Fills {@link #view}. The swap is read before the master: a live flush
+     * writes them in that order, and a live close removes the swap only once
+     * the master holds everything.
+     */
+    private void loadView() throws IOException {
+        byte[][] sectors = new byte[1024][];
+        if (Files.isRegularFile(this.swapPath)) {
+            try (FileChannel channel = FileChannel.open(this.swapPath, StandardOpenOption.READ)) {
+                this.swapChannel = channel;
+                readSwapHeaders();
+                sectors = readVerifiedSectors();
+            } catch (IOException badSwap) {
+                Arrays.fill(this.sectorLive, false);
+                LOGGER.warn("Ignoring unreadable swap file: {} ({})", this.swapPath,
+                    String.valueOf(badSwap.getMessage()));
+            }
+        }
+        byte[][] masterEnvelopes = new byte[1024][];
+        IOException masterFailure = null;
+        if (Files.isRegularFile(this.file) && Files.size(this.file) > 0L) {
+            try {
+                masterEnvelopes = parseMaster();
+            } catch (IOException badMaster) {
+                LinearRegionFile.preserveConflictCopyOf(this.file, this.parentDir, badMaster);
+                masterFailure = badMaster;
+            }
+        }
+        for (int i = 0; i < 1024; i++) {
+            byte[] envelope = swapWins(sectors, this.sectorOffset, masterEnvelopes, i) ? sectors[i]
+                : masterEnvelopes[i];
+            // A live sector that lost to nothing stays listed: its read throws.
+            this.sectorLive[i] |= envelope != null;
+            this.view[i] = envelope == null ? null : lz4Outer(envelope);
+        }
+        if (masterFailure != null && Arrays.stream(this.view).allMatch(Objects::isNull)) {
+            throw new IOException("Master unreadable and no verifiable swap sectors in " + this.file, masterFailure);
         }
     }
 
@@ -813,8 +915,53 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
         return false;
     }
 
-    /** True iff the live sector's envelope reads and its hash verifies. */
-    private boolean verifySector(int index) { return BufferedSwapFile.verifySector(this.swapChannel, this.sectorOffset, this.sectorLength, index, this.file); }
+    /**
+     * True when slot {@code index} has a verified swap sector that must be
+     * served instead of the master's copy: it is newer, or equally old (a flush
+     * syncs the swap before it replaces the master), or the master has none.
+     *
+     * <p>A misplaced sector never wins: versions up to 1.4.0-release.2 could
+     * crash in a compaction with a table that points at other slots' sectors.
+     * It equals another slot's master copy while that slot's own sector does
+     * not. Two chunks written with the same bytes in the same millisecond are
+     * also equal, but the swap holds that envelope twice.</p>
+     */
+    private static boolean swapWins(byte[][] sectors, long[] offsets, byte[][] masters, int index) {
+        byte[] sector = sectors[index];
+        if (sector == null) {
+            return false;
+        }
+        byte[] master = masters == null ? null : masters[index];
+        if (Arrays.equals(sector, master)) {
+            return true;
+        }
+        if (master != null
+                && Long.compareUnsigned(envelopeTimestamp(sector), envelopeTimestamp(master)) < 0) {
+            return false;
+        }
+        if (masters != null) {
+            for (int i = 0; i < 1024; i++) {
+                if (Arrays.equals(sector, masters[i])
+                        && (offsets[i] == offsets[index] || !Arrays.equals(sector, sectors[i]))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** Verified envelope of every live sector; {@code null} for a dead or damaged one. */
+    private byte[][] readVerifiedSectors() {
+        byte[][] sectors = new byte[1024][];
+        for (int i = 0; i < 1024; i++) {
+            if (this.sectorLive[i]) {
+                sectors[i] = readVerifiedSector(i);
+            }
+        }
+        return sectors;
+    }
+
+    private byte[] readVerifiedSector(int index) { return BufferedSwapFile.readVerifiedSector(this.swapChannel, this.sectorOffset, this.sectorLength, index, this.file, this.hashSeed); }
 
     private void readSwapHeaders() throws IOException {
         int[] seed = new int[1];
@@ -823,8 +970,6 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
         this.hashSeed = seed[0];
         this.acquiredIndex = acquired;
     }
-
-    private ByteBuffer encodeSwapHeader(long acquired) { return BufferedSwapFile.encodeSwapHeader(acquired, this.hashSeed, this.sectorOffset, this.sectorLength, this.sectorLive); }
 
     private void writeSwapHeadersLocked(boolean force) throws IOException {
         BufferedSwapFile.writeSwapHeadersLocked(this.swapChannel, this.acquiredIndex, this.hashSeed,
@@ -984,7 +1129,7 @@ public final class BufferedLinearRegionFile implements AbstractRegionFile {
 
     private void ensureOpen() throws IOException {
         if (this.closed) {
-            throw new IOException("BufferedLinearRegionFile is closed: " + this.file);
+            throw new ClosedRegionFileException("BufferedLinearRegionFile is closed: " + this.file);
         }
     }
 

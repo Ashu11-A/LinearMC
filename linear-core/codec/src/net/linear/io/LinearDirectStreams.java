@@ -41,6 +41,12 @@ public final class LinearDirectStreams {
     public static OutputStream uncloseable(final OutputStream out) {
         Objects.requireNonNull(out, "out");
         return new java.io.FilterOutputStream(out) {
+            // FilterOutputStream writes arrays one byte at a time.
+            @Override
+            public void write(final byte[] b, final int off, final int len) throws IOException {
+                this.out.write(b, off, len);
+            }
+
             @Override
             public void close() throws IOException {
                 this.out.flush();

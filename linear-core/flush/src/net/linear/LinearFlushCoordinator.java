@@ -653,7 +653,15 @@ public final class LinearFlushCoordinator {
                 file.awaitDurable();
             }
             if (file.isMarkedToSave()) {
-                file.flush();
+                try {
+                    file.flush();
+                } catch (final ClosedRegionFileException closed) {
+                    // Evicted since the check above. The rejected flush waited for
+                    // that close, so a clean file is already on disk.
+                    if (file.isMarkedToSave()) {
+                        throw closed;
+                    }
+                }
             }
             if (file.isMarkedToSave()) {
                 requeueClean = true;

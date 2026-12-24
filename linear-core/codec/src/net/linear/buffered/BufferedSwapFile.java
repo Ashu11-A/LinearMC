@@ -129,23 +129,24 @@ public final class BufferedSwapFile {
         }
     }
 
-    /** True iff the live sector's envelope reads and its hash verifies. */
-    public static boolean verifySector(FileChannel swapChannel, long[] sectorOffset, long[] sectorLength,
-            int index, Path file) {
+    /** The live sector's inner envelope, or {@code null} unless it reads and its hash verifies. */
+    public static byte[] readVerifiedSector(FileChannel swapChannel, long[] sectorOffset, long[] sectorLength,
+            int index, Path file, int hashSeed) {
         try {
             if (sectorLength[index] <= 0 || sectorLength[index] > LinearRegionFile.MAX_CHUNK_SIZE + 1024L) {
-                return false;
+                return null;
             }
             if (sectorOffset[index] < SWAP_HEADER_SIZE
                     || sectorOffset[index] + sectorLength[index] > swapChannel.size()) {
-                return false;
+                return null;
             }
             byte[] outer = new byte[(int) sectorLength[index]];
             readFully(swapChannel, sectorOffset[index], outer);
-            BufferedMaster.decodeOuterToEnvelope(outer, index, file);
-            return true;
+            byte[] envelope = BufferedMaster.decodeOuterToEnvelope(outer, index, file);
+            BufferedMaster.verifyInner(envelope, index, file, hashSeed);
+            return envelope;
         } catch (IOException | RuntimeException e) {
-            return false;
+            return null;
         }
     }
 
