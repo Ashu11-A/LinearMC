@@ -261,7 +261,15 @@ public final class LinearRegionConverter {
         OPENER = java.util.Objects.requireNonNull(opener, "opener");
     }
 
+    /**
+     * Converter open for reading. A {@code .b_linear} region opens as a
+     * read-only view: a normal open would create, repair and prune its swap,
+     * under a live handle or before the pair is judged.
+     */
     public static AbstractRegionFile openProbed(Path file, Path folder, int level) throws IOException {
+        if (file.getFileName().toString().endsWith(RegionFileFormat.B_LINEAR_EXTENSION)) {
+            return BufferedLinearRegionFile.linear$openReadOnly(file);
+        }
         return net.linear.probe.LinearStorageProbe.converterOpen(() -> OPENER.open(file, folder, false, null, level));
     }
 
@@ -398,11 +406,6 @@ public final class LinearRegionConverter {
     /** Delegates to {@link ConversionCleanup#cleanAttemptArtifacts}. */
     public static void cleanAttemptArtifacts(Path source, Path target) {
         ConversionCleanup.cleanAttemptArtifacts(source, target);
-    }
-
-    /** Delegates to {@link ConversionCleanup#pruneFinishedBufferedTarget}. */
-    public static void pruneFinishedBufferedTarget(Path target) {
-        ConversionCleanup.pruneFinishedBufferedTarget(target);
     }
 
     /** Delegates to {@link ConversionCleanup#deleteBufferedSidecars}. */

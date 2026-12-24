@@ -22,6 +22,7 @@ import net.linear.convert.scan.CandidateScanner;
 import net.linear.convert.validate.ConversionValidator;
 import net.linear.LinearFlushCoordinator;
 import net.linear.LinearRegionConverter;
+import net.linear.LinearRegionFile;
 import net.linear.RegionFileFormat;
 
 /**
@@ -195,12 +196,54 @@ public final class ConversionPipeline {
      *
      * @return {@code null} once the source is deleted, otherwise the SKIPPED detail
      */
-    static String deleteSourceOrDefer(Path source) throws IOException {
-        String deferred = preDeleteSkip(source, LinearRegionConverter.FORWARD_SKIP);
+    static String deleteSourceOrDefer(Path source, String readStamp) throws IOException {
+        String deferred = deferDelete(source, LinearRegionConverter.FORWARD_SKIP, readStamp);
+        if (deferred == null) {
+            keepEmptyMaster(source);
+        }
         if (deferred == null && !net.linear.probe.LinearStorageProbe.deleteUnlessHostOpened(source)) {
             deferred = "kept: opened by the server since startup; restart and re-run the convert before the region loads";
         }
         return deferred;
+    }
+
+    /** {@link #preDeleteSkip}, then a check that the source is still the file that was read. */
+    private static String deferDelete(Path source, java.util.function.Predicate<Path> skip, String readStamp) {
+        String deferred = preDeleteSkip(source, skip);
+        return deferred != null || !Files.exists(source) || readStamp.equals(sourceStamp(source)) ? deferred
+            : "source changed during conversion, re-run to finish";
+    }
+
+    /**
+     * Size and modification time of a source and its {@code .swp}. Constant for
+     * an {@code .mca}: opening one can pad it, and
+     * {@link net.linear.probe.LinearStorageProbe#deleteUnlessHostOpened} covers it.
+     */
+    private static String sourceStamp(Path source) {
+        if (source.getFileName().toString().endsWith(RegionFileFormat.ANVIL_EXTENSION)) {
+            return "";
+        }
+        StringBuilder stamp = new StringBuilder();
+        for (Path file : List.of(source, source.resolveSibling(source.getFileName() + ".swp"))) {
+            try {
+                stamp.append(Files.size(file)).append('@').append(Files.getLastModifiedTime(file)).append(' ');
+            } catch (IOException absent) {
+                stamp.append("absent ");
+            }
+        }
+        return stamp.toString();
+    }
+
+    /**
+     * A zero-length {@code .b_linear} without a swap is the trace of a lost
+     * write: it is moved aside and logged, like a normal open does, not deleted.
+     */
+    private static void keepEmptyMaster(Path source) throws IOException {
+        if (source.getFileName().toString().endsWith(RegionFileFormat.B_LINEAR_EXTENSION)
+                && Files.size(source) == 0L
+                && !Files.exists(source.resolveSibling(source.getFileName() + ".swp"))) {
+            LinearRegionFile.quarantineEmptyFile(source, source.getParent());
+        }
     }
 
     /**
@@ -640,6 +683,7 @@ public final class ConversionPipeline {
             int attempt = 0;
             while (shouldRetry(attempt)) {
                 attempt++;
+                String readStamp = sourceStamp(this.source);
                 try {
                     state = LinearRegionConverter.FileState.CONVERTING;
                     ChunkCopier.convertSingleFileToFormat(this.source, this.target, this.level, this.targetFormat);
@@ -659,7 +703,7 @@ public final class ConversionPipeline {
                     // source delete below with no intervening IO on the
                     // proceed path (see preDeleteSkip for the residual window
                     // and the shadow-pair backstop).
-                    String deferred = deleteSourceOrDefer(this.source);
+                    String deferred = deleteSourceOrDefer(this.source, readStamp);
                     if (deferred != null) {
                         // Defer, do not delete: drop this attempt's uncommitted
                         // target so the source stands alone again. Leaving a
@@ -680,9 +724,6 @@ public final class ConversionPipeline {
                         // boot would mistake the swap for live state.
                         ConversionCleanup.deleteBufferedSidecars(this.source);
                     }
-                    // Finished B_LINEAR targets ship master-only (WAL pruned):
-                    // validation reopened the target, recreating its sidecar.
-                    ConversionCleanup.pruneFinishedBufferedTarget(this.target);
                     state = transition(state, true);
                     LinearRegionConverter.FileResult done = new LinearRegionConverter.FileResult(this.source,
                         this.target, LinearRegionConverter.Status.DELETED,
@@ -733,6 +774,7 @@ public final class ConversionPipeline {
             int attempt = 0;
             while (shouldRetry(attempt)) {
                 attempt++;
+                String readStamp = sourceStamp(this.source);
                 boolean skippedConvert = false;
                 try {
                     state = LinearRegionConverter.FileState.CONVERTING;
@@ -766,7 +808,7 @@ public final class ConversionPipeline {
                     // source delete below with no intervening IO on the
                     // proceed path (see preDeleteSkip for the residual window
                     // and the shadow-pair backstop).
-                    String deferred = preDeleteSkip(this.source, LinearRegionConverter.REVERSE_SKIP);
+                    String deferred = deferDelete(this.source, LinearRegionConverter.REVERSE_SKIP, readStamp);
                     if (deferred != null) {
                         // Same defer-before-delete contract as the forward
                         // path, with the skipped-rewrite guard from below: a
@@ -785,6 +827,7 @@ public final class ConversionPipeline {
                         safeOnFile(this.events, skipped);
                         return new TaskOutcome(skipped);
                     }
+                    keepEmptyMaster(this.source);
                     Files.deleteIfExists(this.source);
                     if (this.source.getFileName().toString().endsWith(RegionFileFormat.B_LINEAR_EXTENSION)) {
                         // Buffered sources carry scratch siblings that must not
@@ -851,6 +894,7 @@ public final class ConversionPipeline {
             int attempt = 0;
             while (shouldRetry(attempt)) {
                 attempt++;
+                String readStamp = sourceStamp(this.source);
                 try {
                     state = LinearRegionConverter.FileState.CONVERTING;
                     ExplicitConvertRouter.convertSingleFileExplicit(this.source, this.target, this.level, this.grid,
@@ -902,11 +946,11 @@ public final class ConversionPipeline {
                         safeOnFile(this.events, done);
                         return new TaskOutcome(done);
                     }
-                    String deferred = deleteSourceOrDefer(this.source);
+                    String deferred = deleteSourceOrDefer(this.source, readStamp);
                     if (deferred != null) {
                         ConversionCleanup.cleanAttemptArtifacts(this.source, this.target);
                         // Pumpkin different-path targets also travel with a .tmp sibling
-                        // that cleanAttemptArtifacts does not cover (it covers staging + .swp/.tmp/.swp.tmp).
+                        // that cleanAttemptArtifacts does not cover (it covers staging + .tmp/.swp.tmp).
                         try {
                             Path stagingTmp = CandidateScanner.resolveRecreateDirectory(this.source.getParent())
                                 .resolve(this.target.getFileName().toString() + ".tmp");
@@ -923,12 +967,6 @@ public final class ConversionPipeline {
                     }
                     if (this.source.getFileName().toString().endsWith(RegionFileFormat.B_LINEAR_EXTENSION)) {
                         ConversionCleanup.deleteBufferedSidecars(this.source);
-                    }
-                    // Finished B_LINEAR targets ship master-only (WAL pruned).
-                    // Same-path swaps own their siblings internally; only
-                    // diff-path targets are pruned here.
-                    if (!this.samePath) {
-                        ConversionCleanup.pruneFinishedBufferedTarget(this.target);
                     }
                     state = transition(state, true);
                     LinearRegionConverter.FileResult done = new LinearRegionConverter.FileResult(this.source,

@@ -155,9 +155,10 @@ public final class ChunkCopier {
     /**
      * Copies all chunks from {@code source} (any convertible format) to
      * {@code finalTarget} ({@code .linear} or {@code .b_linear}) via staging,
-     * then moves the staged file(s) to the final name. Same validate-before-
-     * delete contract as {@link #convertSingleFile}; buffered targets move
-     * their {@code .swp} sibling alongside the master.
+     * then moves the staged file to the final name. Same validate-before-
+     * delete contract as {@link #convertSingleFile}. A closed buffered target
+     * is its master alone; a {@code .swp} already at the final name would be
+     * merged into it, so that refuses the move.
      */
     public static void convertSingleFileToFormat(Path source, Path finalTarget, int compressionLevel,
             RegionFileFormat targetFormat) throws IOException {
@@ -248,17 +249,11 @@ public final class ChunkCopier {
                 + " (copied " + copied + " of " + sourceCount + " chunks)");
         }
         Files.createDirectories(finalTarget.getParent());
-        Files.move(stagingTarget, finalTarget, StandardCopyOption.REPLACE_EXISTING);
-        if (targetFormat == RegionFileFormat.B_LINEAR) {
-            // The swap sibling travels with the master (same atomicity scope
-            // as the master move: plain moves, matching the existing commit
-            // path; validation re-verifies both after the move).
-            Path stagingSwap = stagingTarget.resolveSibling(stagingTarget.getFileName() + ".swp");
-            Path finalSwap = finalTarget.resolveSibling(finalTarget.getFileName() + ".swp");
-            if (Files.isRegularFile(stagingSwap)) {
-                Files.move(stagingSwap, finalSwap, StandardCopyOption.REPLACE_EXISTING);
-            }
+        if (targetFormat == RegionFileFormat.B_LINEAR
+                && Files.exists(finalTarget.resolveSibling(finalTarget.getFileName() + ".swp"))) {
+            throw new IOException("Swap file already present at target " + finalTarget + "; left untouched");
         }
+        Files.move(stagingTarget, finalTarget, StandardCopyOption.REPLACE_EXISTING);
     }
 
     /**

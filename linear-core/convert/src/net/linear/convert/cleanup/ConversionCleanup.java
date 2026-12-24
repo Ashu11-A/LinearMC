@@ -8,7 +8,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import net.linear.convert.scan.CandidateScanner;
-import net.linear.RegionFileFormat;
 
 /**
  * Additive convert shim: best-effort staging/sidecar cleanup.
@@ -25,7 +24,9 @@ public final class ConversionCleanup {
     /**
      * Deletes leftover staging plus the partial final target between attempts.
      * Best-effort: a torn final target must never linger where a later crash
-     * could mistake it for a finished conversion. The source is never touched.
+     * could mistake it for a finished conversion. The source is never touched,
+     * nor is a {@code .swp} at the target name: no attempt creates one, so it
+     * belongs to someone else.
      */
     public static void cleanAttemptArtifacts(Path source, Path target) {
         try {
@@ -36,7 +37,6 @@ public final class ConversionCleanup {
             Files.deleteIfExists(staging.resolveSibling(staging.getFileName() + ".tmp"));
             Files.deleteIfExists(staging.resolveSibling(staging.getFileName() + ".swp.tmp"));
             Files.deleteIfExists(target);
-            Files.deleteIfExists(target.resolveSibling(target.getFileName() + ".swp"));
             Files.deleteIfExists(target.resolveSibling(target.getFileName() + ".tmp"));
             Files.deleteIfExists(target.resolveSibling(target.getFileName() + ".swp.tmp"));
         } catch (Exception ignored) {
@@ -44,24 +44,9 @@ public final class ConversionCleanup {
     }
 
     /**
-     * WAL-at-rest prune for finished B_LINEAR targets: validation reopened
-     * the target (recreating its swap sidecar), but the master holds the
-     * full snapshot, so the sidecar is scratch. Best-effort; the next open
-     * rebuilds swap state from the master. Never called on live sources.
-     */
-    public static void pruneFinishedBufferedTarget(Path target) {
-        try {
-            if (target.getFileName().toString().endsWith(RegionFileFormat.B_LINEAR_EXTENSION)) {
-                deleteBufferedSidecars(target);
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    /**
      * Deletes every scratch sibling of a B_LINEAR master: the swap sidecar
      * plus both staging suffixes. Best-effort; used for dead sources (never
-     * opened again) and finished targets (master-only ship).
+     * opened again).
      */
     public static void deleteBufferedSidecars(Path master) {
         try {
