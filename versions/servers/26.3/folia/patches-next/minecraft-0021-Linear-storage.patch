@@ -1,0 +1,175 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LinearMC <linearmc@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:00:00 -0300
+Subject: [PATCH] Linear storage
+
+Region files go through io.linearmc.server.HostFiles, which opens each one
+in the format it has. RegionFileStorage keeps its cache and its types: a
+Linear region is a subclass of RegionFile. A region that leaves the cache is
+saved after the cache is unlocked.
+
+The world upgrader reads every format, replaces a recreated file in one
+atomic step and is available again with --forceUpgrade and
+--recreateRegionFiles.
+
+diff --git a/net/minecraft/server/Main.java b/net/minecraft/server/Main.java
+index a6d9b95c42926754acd2e54e7af7ade3f7d2c322..6577643df0f6b62bf8f9afeae22a6d6a398488ac 100644
+--- a/net/minecraft/server/Main.java
++++ b/net/minecraft/server/Main.java
+@@ -125,8 +125,7 @@ public class Main {
+             settings.forceSave();
+             // Paper start
+             if (options.has("forceUpgrade") || options.has("recreateRegionFiles")) {
+-                LOGGER.error("World upgrade and region file recreation are not yet implemented in Paper 26.1.");
+-                return;
++                LOGGER.warn("World upgrade and/or region file recreation requested; running upgrade path during boot."); // Linear - PaperWorldLoader does it
+             }
+             // Paper end
+             RegionFileVersion.configure(settings.getProperties().regionFileComression);
+@@ -433,10 +432,6 @@ public class Main {
+         final RegistryAccess registryAccess,
+         final boolean recreateRegionFiles
+     ) {
+-        throw new UnsupportedOperationException(
+-            "World upgrade and region file recreation are not yet implemented in Paper 26.1."
+-        );
+-        /*
+         LOGGER.info("Forcing world upgrade! {}", storageSource.getLevelId()); // CraftBukkit
+ 
+         try (WorldUpgrader upgrader = new WorldUpgrader(storageSource, fixerUpper, registryAccess, eraseCache, recreateRegionFiles)) {
+@@ -465,6 +460,5 @@ public class Main {
+                 }
+             }
+         }
+-        */
+     }
+ }
+diff --git a/net/minecraft/util/worldupdate/RegionStorageUpgrader.java b/net/minecraft/util/worldupdate/RegionStorageUpgrader.java
+index b228cd6c54e8c8998923ab332882d99092769c67..4e43ce477b44169658eaa3d1fd33c89f1e0b3dc7 100644
+--- a/net/minecraft/util/worldupdate/RegionStorageUpgrader.java
++++ b/net/minecraft/util/worldupdate/RegionStorageUpgrader.java
+@@ -36,7 +36,7 @@ import org.slf4j.Logger;
+ public class RegionStorageUpgrader {
+     private static final Logger LOGGER = LogUtils.getLogger();
+     private static final String NEW_DIRECTORY_PREFIX = "new_";
+-    private static final Pattern REGEX = Pattern.compile("^r\\.(-?[0-9]+)\\.(-?[0-9]+)\\.mca$");
++    private static final Pattern REGEX = io.linearmc.server.HostFiles.NAME; // Linear - every format
+     private final DataFixer dataFixer;
+     private final UpgradeProgress upgradeProgress;
+     private final String type;
+@@ -162,7 +162,7 @@ public class RegionStorageUpgrader {
+     }
+ 
+     private static List<FileToUpgrade> getAllChunkPositions(final RegionStorageInfo info, final Path regionFolder) {
+-        File[] files = regionFolder.toFile().listFiles((dir, name) -> name.endsWith(".mca"));
++        File[] files = io.linearmc.server.HostFiles.list(regionFolder.toFile()); // Linear - every format
+         if (files == null) {
+             return List.of();
+         }
+@@ -176,7 +176,7 @@ public class RegionStorageUpgrader {
+                 int zOffset = Integer.parseInt(regex.group(2)) << 5;
+                 List<ChunkPos> chunkPositions = Lists.newArrayList();
+ 
+-                try (RegionFile regionSource = new RegionFile(info, regionFile.toPath(), regionFolder, true)) {
++                try (RegionFile regionSource = io.linearmc.server.HostFiles.open(info, regionFile.toPath(), regionFolder, true)) { // Linear
+                     for (int x = 0; x < 32; x++) {
+                         for (int z = 0; z < 32; z++) {
+                             ChunkPos pos = new ChunkPos(x + xOffset, z + zOffset);
+@@ -264,10 +264,7 @@ public class RegionStorageUpgrader {
+             Path newFilePath = resolveRecreateDirectory(directoryPath).resolve(filePath.getFileName().toString());
+ 
+             try {
+-                if (newFilePath.toFile().exists()) {
+-                    Files.delete(filePath);
+-                    Files.move(newFilePath, filePath);
+-                } else {
++                if (!io.linearmc.server.HostFiles.swap(newFilePath, filePath)) { // Linear - one atomic step; the new file may have another format
+                     LOGGER.error("Failed to replace an old region file. New file {} does not exist.", newFilePath);
+                 }
+             } catch (IOException e) {
+diff --git a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
+index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..9c269011b3f30bc2eb6ce3646e2e0048e996adea 100644
+--- a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
++++ b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
+@@ -73,7 +73,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+     }
+ 
+     @Override
+-    public synchronized final RegionFile moonrise$getRegionFileIfExists(final int chunkX, final int chunkZ) throws IOException {
++    public final RegionFile moonrise$getRegionFileIfExists(final int chunkX, final int chunkZ) throws IOException { // Linear - getRegionFile locks, and drains after the unlock
+         return this.getRegionFile(new ChunkPos(chunkX, chunkZ), false);
+     }
+ 
+@@ -93,7 +93,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+ 
+         // note: not required to keep regionfile loaded after this call, as the write param takes a regionfile as input
+         // (and, the regionfile parameter is unused for writing until the write call)
+-        final ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData writeData = ((ca.spottedleaf.moonrise.patches.chunk_system.storage.ChunkSystemRegionFile)regionFile).moonrise$startWrite(compound, pos);
++        final ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData writeData = io.linearmc.server.HostFiles.startWrite(regionFile, compound, pos); // Linear
+ 
+         try { // Paper - implement RegionFileSizeException
+         try {
+@@ -228,10 +228,11 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+ 
+     private @Nullable RegionFile getRegionFile(final ChunkPos pos, final boolean create) throws IOException {
+         // Paper start - rewrite chunk system
+-        synchronized (this) {
++        try { synchronized (this) { // Linear - finally below
+             final long key = ChunkPos.pack(pos.x() >> REGION_SHIFT, pos.z() >> REGION_SHIFT);
+ 
+             final Optional<RegionFile> cached = this.regionCache.getAndMoveToFirst(key);
++            io.linearmc.server.HostFiles.count(this.folder, cached); // Linear
+             if (cached != null) {
+                 if (cached.isPresent()) {
+                     return cached.get();
+@@ -246,9 +247,9 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+                 return null;
+             }
+ 
+-            final Path regionPath = this.folder.resolve(getRegionFileName(pos.x(), pos.z()));
++            final Path regionPath = this.folder.resolve(io.linearmc.server.HostFiles.name(this.folder, pos.x(), pos.z())); // Linear - the file that the region has, in any format
+ 
+-            if (!create && !Files.isRegularFile(regionPath)) {
++            if (!create && !io.linearmc.server.HostFiles.exists(regionPath)) { // Linear - a conversion may have moved it just now
+                 // unlike vanilla, do not cache Optional.empty() here: missing regions are tracked in
+                 // nonExistingRegionFiles so that a read miss cannot evict a live RegionFile from the cache
+                 this.markNonExisting(key);
+@@ -260,7 +261,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+             if (this.regionCache.size() >= cacheSize) {
+                 final Optional<RegionFile> evicted = this.regionCache.removeLast();
+                 if (evicted.isPresent()) {
+-                    evicted.get().close();
++                    io.linearmc.server.HostFiles.retire(evicted.get()); // Linear - drain saves it
+                 }
+             }
+ 
+@@ -268,12 +269,12 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+ 
+             FileUtil.createDirectoriesSafe(this.folder);
+ 
+-            final RegionFile ret = new RegionFile(this.info, regionPath, this.folder, this.sync);
++            final RegionFile ret = io.linearmc.server.HostFiles.open(this.info, regionPath, this.folder, this.sync); // Linear
+ 
+             this.regionCache.putAndMoveToFirst(key, Optional.of(ret));
+ 
+             return ret;
+-        }
++        } } finally { io.linearmc.server.HostFiles.drain(); } // Linear - outside the lock: saves the regions that left the cache
+         // Paper end - rewrite chunk system
+     }
+ 
+@@ -374,12 +375,14 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+                     exceptionCollector.add(ex);
+                 }
+             }
++            io.linearmc.server.HostFiles.close(this.folder); // Linear - also the regions that left the cache
+             exceptionCollector.throwIfPresent();
+         }
+         // Paper end - rewrite chunk system
+     }
+ 
+     public void flush() throws IOException {
++        io.linearmc.flush.FolderFlush.of(this.folder).flush(true); // Linear
+         // Paper start - rewrite chunk system
+         synchronized (this) {
+             final ExceptionCollector<IOException> exceptionCollector = new ExceptionCollector<>();

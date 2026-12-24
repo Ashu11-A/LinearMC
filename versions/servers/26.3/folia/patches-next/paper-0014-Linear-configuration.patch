@@ -1,0 +1,148 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LinearMC <linearmc@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:03:00 -0300
+Subject: [PATCH] Linear configuration
+
+The region-format keys of paper-global.yml and of each world, with the
+names and defaults they always had. io.linearmc.config.Config checks the
+values and holds the ones in effect. Those of a world are there before it
+opens its storage.
+
+diff --git a/src/main/java/io/papermc/paper/configuration/GlobalConfiguration.java b/src/main/java/io/papermc/paper/configuration/GlobalConfiguration.java
+index 4494faf9d916815b21e9021dba7c15c6387aad21..81ba21005fa140cfa24d7e62d93473e09c213530 100644
+--- a/src/main/java/io/papermc/paper/configuration/GlobalConfiguration.java
++++ b/src/main/java/io/papermc/paper/configuration/GlobalConfiguration.java
+@@ -344,6 +344,60 @@ public class GlobalConfiguration extends ConfigurationPart {
+         public IntOr.Disabled maxTrackingCombatEntries = new IntOr.Disabled(OptionalInt.of(10240));
+     }
+ 
++    @Setting("region-format")
++    public RegionFormat regionFormat;
++
++    public class RegionFormat extends ConfigurationPart {
++        @Setting("linear")
++        public Linear linear;
++
++        public class Linear extends ConfigurationPart {
++            @Comment("Seconds that a changed region may stay in memory before it is saved (default 10, minimum 1).")
++            public int flushFrequency = 10;
++            @Comment("Threads that save regions in the background (default 1). A negative value counts back from the number of cores: -1 is all but one.")
++            public int flushMaxThreads = 1;
++            @Comment("Does nothing. Kept so that older files load.")
++            public int compressionWorkers = 0;
++            @Comment("Does nothing. Kept so that older files load.")
++            public int longDistanceMatching = 0;
++            @Comment("Does nothing. Kept so that older files load.")
++            public boolean logFlushBatches = false;
++            // Not written to new files, because every value does nothing now.
++            public @Nullable String implementation;
++            public @Nullable Integer gridSize;
++            @Comment("Seconds a save-off may last before saving turns itself back on, with a WARN and an ops broadcast (default 120; 0 disables). Stops a backup client that died after save-off from freezing saves.")
++            public long saveOffMaxDuration = 120;
++            @Comment("Player .dat, stats and advancements: one atomic rename, .dat_old kept as the previous save, orphan temp files quarantined at boot (default true). Same bytes as vanilla; false restores the vanilla replace.")
++            public boolean durablePlayerData = true;
++            @Comment("Coupled save order: a player file is never written before the chunks of its region are on disk.")
++            @Setting("coupled-save")
++            public CoupledSave coupledSave;
++
++            public class CoupledSave extends ConfigurationPart {
++                @Comment("On by default: every interval each region saves all its chunks and stages its players' .dat, stats and advancements in memory; they are written (atomically) only after those chunks are durable. Logout, Player#saveData and save-all follow the same order, and the separate periodic player autosave is skipped. An item placed just before a crash may then be duplicated, never lost; see docs/limitations.md.")
++                public boolean enabled = true;
++                @Comment("Seconds between captures of one region (default 20, minimum 1). Also the longest a player file can lag behind its chunks.")
++                public long interval = 20;
++            }
++
++            @PostProcess
++            private void postProcess() {
++                final io.linearmc.config.GlobalValues values = new io.linearmc.config.GlobalValues();
++                values.flushSeconds = (long) this.flushFrequency;
++                values.flushThreads = this.flushMaxThreads;
++                values.compressionWorkers = this.compressionWorkers;
++                values.longDistanceMatching = this.longDistanceMatching;
++                values.implementation = this.implementation;
++                values.gridSize = this.gridSize;
++                values.saveOffSeconds = this.saveOffMaxDuration;
++                values.durablePlayers = this.durablePlayerData;
++                values.coupledSave = this.coupledSave.enabled;
++                values.coupledSeconds = this.coupledSave.interval;
++                io.linearmc.config.Config.publish(values, Map.of(), LOGGER::warn);
++            }
++        }
++    }
++
+     public BlockUpdates blockUpdates;
+ 
+     public class BlockUpdates extends ConfigurationPart {
+diff --git a/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java b/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java
+index 0b42ade71258a53dcc65dab932cc1a48802135fc..23f8615d92ee5353fb4cf75afeedad5b15a13c1f 100644
+--- a/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java
++++ b/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java
+@@ -326,6 +326,14 @@ public class PaperConfigurations extends Configurations<GlobalConfiguration, Wor
+         }
+     }
+ 
++    @Override // Linear - runs before the world opens its storage, and on each reload
++    protected WorldConfiguration createWorldConfig(final ContextMap contextMap, final org.spongepowered.configurate.util.CheckedFunction<ConfigurationNode, WorldConfiguration, org.spongepowered.configurate.serialize.SerializationException> creator) throws IOException {
++        final WorldConfiguration config = super.createWorldConfig(contextMap, creator);
++        final WorldConfiguration.RegionFormat values = config.regionFormat;
++        io.linearmc.config.Config.world(contextMap.require(WORLD_DIRECTORY), new io.linearmc.config.WorldValues(values.format.name(), values.linear.compressionLevel, values.linear.crashOnBrokenSymlink));
++        return config;
++    }
++
+     @Override
+     protected boolean isConfigType(final Type type) {
+         return ConfigurationPart.class.isAssignableFrom(erase(type));
+diff --git a/src/main/java/io/papermc/paper/configuration/WorldConfiguration.java b/src/main/java/io/papermc/paper/configuration/WorldConfiguration.java
+index 473b3639a004ed83041acf58b8f5d86f8f7c05e4..83973e3c706bf6f3b0bdbabd2bb8432f110996e0 100644
+--- a/src/main/java/io/papermc/paper/configuration/WorldConfiguration.java
++++ b/src/main/java/io/papermc/paper/configuration/WorldConfiguration.java
+@@ -539,6 +539,31 @@ public class WorldConfiguration extends ConfigurationPart {
+         }
+     }
+ 
++    @Setting("region-format")
++    public RegionFormat regionFormat;
++
++    public class RegionFormat extends ConfigurationPart {
++        @Comment("Format of new region files: LINEAR (default) or ANVIL. B_LINEAR is read as LINEAR, and unknown values as ANVIL. Existing files are read in any format, so changing this never hides data.")
++        public io.papermc.paper.configuration.type.RegionFileFormat format = io.papermc.paper.configuration.type.RegionFileFormat.LINEAR;
++        @Setting("linear")
++        public Linear linear;
++
++        public class Linear extends ConfigurationPart {
++            @Comment("ZSTD compression level for Linear files (1-22). Default 6, also for values out of range.")
++            public int compressionLevel = 6;
++            @Comment("Stop the server if a .linear path is a broken symlink (default true). Prevents silent data loss when symlinked volumes go missing.")
++            public boolean crashOnBrokenSymlink = true;
++        }
++
++        @PostProcess
++        private void postProcess() {
++            if (this.format == null) { // an empty value would leave the file, and the next start would read the default
++                LOGGER.error("[region-format] Unknown region format, expected ANVIL, LINEAR or B_LINEAR. Falling back to ANVIL.");
++                this.format = io.papermc.paper.configuration.type.RegionFileFormat.ANVIL;
++            }
++        }
++    }
++
+     public FishingTimeRange fishingTimeRange;
+ 
+     public class FishingTimeRange extends ConfigurationPart {
+diff --git a/src/main/java/io/papermc/paper/configuration/type/RegionFileFormat.java b/src/main/java/io/papermc/paper/configuration/type/RegionFileFormat.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0414f25a2ad51504034f38458135efcea67bfbb
+--- /dev/null
++++ b/src/main/java/io/papermc/paper/configuration/type/RegionFileFormat.java
+@@ -0,0 +1,12 @@
++package io.papermc.paper.configuration.type;
++
++/**
++ * Values of {@code region-format.format} in the world configuration.
++ * The server itself uses {@code io.linearmc.config.Format}.
++ */
++public enum RegionFileFormat {
++    ANVIL,
++    LINEAR,
++    /** Name from older files, the same as LINEAR now. */
++    B_LINEAR
++}
