@@ -26,7 +26,7 @@ capabilities:
     title: Write ANVIL, LINEAR (V1) and B_LINEAR (+ .swp) region files
     folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#import net.linear.probe.AbstractRegionFileFactory; // Linear"], test: CoreFactoryTest}
     canvas: {ev: ["@RFS#AbstractRegionFileFactory.get(regionPath"], test: CoreFactoryTest}
-    horizon: {ev: ["@HM/mixins/RegionFileStorageMixin.java#return HorizonSeams.openRegion(", "@HM/HorizonSeams.java#return new HorizonLinearRegionFile(path, level);", "@HM/HorizonSeams.java#return new HorizonBufferedRegionFile(path, level);"], test: LinearFormatPolicyTest}
+    horizon: {ev: ["@HM/mixins/RegionFileStorageMixin.java#= HorizonSeams.openRegion(", "@HM/HorizonSeams.java#return new HorizonLinearRegionFile(path, level);", "@HM/HorizonSeams.java#return new HorizonBufferedRegionFile(path, level);"], test: LinearFormatPolicyTest}
 
   - id: read-all-layouts
     title: Read V1/V2/V3, Pumpkin and DivineMC files (auto-detected)
@@ -125,6 +125,13 @@ capabilities:
     folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#AbstractRegionFile evicted = null;"], test: LinearFlushUnlockTest}
     canvas: {ev: ["@RFS#evicted = evictedOpt.get();"], test: LinearFlushUnlockTest}
     horizon: {ev: ["@HM/mixins/RegionFileStorageMixin.java#private void linear$deferEvictionClose", "@HM/DeferredRegionCloses.java#public static void awaitPending"], test: MixinDescriptorsTest, test_gap: "concurrency test: eviction close never under the monitor, reopen waits"}
+
+  - id: evicted-region-retry
+    title: A read or write on a region evicted after its lookup repeats on the reopened region
+    core: ["@core/format/src/net/linear/ClosedRegionFileException.java#class ClosedRegionFileException"]
+    folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#R linear$onOpenRegion("], test: LinearEvictionReopenTest RegionCloseRaceTest}
+    canvas: {ev: ["@RFS#R linear$onOpenRegion("], test: LinearEvictionReopenTest RegionCloseRaceTest}
+    horizon: {ev: ["@HM/mixins/RegionFileStorageMixin.java#public RegionFile linear$reopen(", "@HM/RegionReopener.java#static RegionFile successorOf("], test: EvictedRegionTest EvictedRegionHostTest RegionCloseRaceTest MixinDescriptorsTest}
 
   - id: save-all-forced-flush
     title: /save-all (flush) forces every dirty Linear file to disk
