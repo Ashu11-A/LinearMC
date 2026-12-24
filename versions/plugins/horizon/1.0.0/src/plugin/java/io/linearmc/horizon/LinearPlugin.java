@@ -66,6 +66,8 @@ public class LinearPlugin extends JavaPlugin {
             "net.linear.command.stats.StatsProvider",
             "io.linearmc.horizon.HorizonLinearRegionFile",
             "io.linearmc.horizon.HorizonBufferedRegionFile",
+            "io.linearmc.horizon.RegionReopener",
+            "net.linear.ClosedRegionFileException",
             "io.linearmc.horizon.ChunkPosCoords",
             "net.linear.BufferedLinearRegionFile",
             "net.linear.bucket.LinearBucketReader",

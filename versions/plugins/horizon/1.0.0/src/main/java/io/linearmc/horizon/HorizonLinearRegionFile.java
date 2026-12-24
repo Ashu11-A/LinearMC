@@ -8,6 +8,8 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import net.linear.AbstractRegionFile;
+import net.linear.ChunkKey;
+import net.linear.ClosedRegionFileException;
 import net.linear.flush.FlushReports;
 import net.linear.LinearRegionFile;
 import net.linear.io.LinearWritePath;
@@ -29,9 +31,9 @@ import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
  * <p>Constructor cost (documented trade-off): the superclass constructor
  * eagerly opens and parses its file, so it is pointed at a fresh empty
  * temporary asset. Cost per open is one temp file plus one 8 KiB header
- * buffer; all three (super state, asset file, asset dir) are released
- * deterministically by {@link #close()}. Stale assets after a crash are
- * inert 0-byte files in the system temp dir, never in world folders.
+ * buffer; the asset file, its dir and the super channel are released before
+ * the constructor returns. Stale assets after a crash are inert 0-byte files
+ * in the system temp dir, never in world folders.
  *
  * <p>Payload symmetry: BOTH the {@code ChunkPos} and {@code long} overloads
  * normalize writes ({@link LinearWritePath#normalizeWritePayload}) and serve
@@ -39,12 +41,11 @@ import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
  * callers on any mappings line store raw NBT and legacy enveloped slots read
  * without a migration step.
  */
-public class HorizonLinearRegionFile extends RegionFile implements AbstractRegionFile {
+public class HorizonLinearRegionFile extends RegionFile implements AbstractRegionFile, RegionReopener.Client {
 
     private final LinearRegionFile delegate;
     private final Path realPath;
-    private final Path asset;
-    private final Path assetDir;
+    private volatile RegionReopener storage;
 
     /**
      * Opens (or creates) the Linear file at {@code realPath}.
@@ -64,9 +65,30 @@ public class HorizonLinearRegionFile extends RegionFile implements AbstractRegio
             false
         );
         this.realPath = realPath;
-        this.asset = asset[0];
-        this.assetDir = asset[1];
+        // Released here, not in close(): the 26.3 super.close() takes this
+        // object's monitor, and a host reader holds that monitor while it waits
+        // for this close to end (moonrise$readData, then linear$reopen).
+        try {
+            super.close();
+        } finally {
+            Files.deleteIfExists(asset[0]);
+            Files.deleteIfExists(asset[1]);
+        }
         this.delegate = new LinearRegionFile(realPath, level);
+    }
+
+    @Override
+    public void reopenWith(final RegionReopener storage) {
+        this.storage = storage;
+    }
+
+    private RegionFile successor(final long chunk, final boolean create, final ClosedRegionFileException rejection)
+        throws IOException {
+        return RegionReopener.successorOf(this, this.storage, chunk, create, rejection);
+    }
+
+    private static ChunkPos pos(final long chunk) {
+        return new ChunkPos(ChunkKey.x(chunk), ChunkKey.z(chunk));
     }
 
     /** One temp dir holding one empty asset file (parsed harmlessly by super). */
@@ -91,7 +113,13 @@ public class HorizonLinearRegionFile extends RegionFile implements AbstractRegio
 
     @Override
     public DataInputStream getChunkDataInputStream(final long chunk) throws IOException {
-        final DataInputStream stored = this.delegate.getChunkDataInputStream(chunk);
+        final DataInputStream stored;
+        try {
+            stored = this.delegate.getChunkDataInputStream(chunk);
+        } catch (final ClosedRegionFileException evicted) {
+            final RegionFile next = this.successor(chunk, false, evicted);
+            return next == null ? null : next.getChunkDataInputStream(pos(chunk));
+        }
         if (stored == null) {
             return null;
         }
@@ -138,7 +166,13 @@ public class HorizonLinearRegionFile extends RegionFile implements AbstractRegio
         // Storing the envelope serves the version byte as the NBT tag type:
         // "Root tag must be a named compound tag" + Moonrise discards the chunk.
         // Empty buffers pass through as the delete-slot sentinel.
-        OversizeGate.writeOrReject(this.delegate, this.realPath, chunk, LinearWritePath.normalizeWritePayload(data));
+        final ByteBuffer normalized = LinearWritePath.normalizeWritePayload(data);
+        try {
+            OversizeGate.writeOrReject(this.delegate, this.realPath, chunk, normalized);
+        } catch (final ClosedRegionFileException evicted) {
+            RegionReopener.writeRaw(this.successor(chunk, true, evicted), pos(chunk), normalized);
+            return;
+        }
         this.markDirty();
     }
 
@@ -149,7 +183,15 @@ public class HorizonLinearRegionFile extends RegionFile implements AbstractRegio
 
     @Override
     public void clear(final long chunk) throws IOException {
-        this.delegate.clear(chunk);
+        try {
+            this.delegate.clear(chunk);
+        } catch (final ClosedRegionFileException evicted) {
+            final RegionFile next = this.successor(chunk, false, evicted);
+            if (next != null) {
+                next.clear(pos(chunk));
+            }
+            return;
+        }
         this.markDirty();
     }
 
@@ -200,7 +242,11 @@ public class HorizonLinearRegionFile extends RegionFile implements AbstractRegio
                     final ByteBuffer normalized = raw.length == 0
                         ? ByteBuffer.allocate(0)
                         : LinearWritePath.normalizeWritePayload(ByteBuffer.wrap(raw));
-                    OversizeGate.writeOrReject(delegate, realPath, chunk, normalized);
+                    try {
+                        OversizeGate.writeOrReject(delegate, realPath, chunk, normalized);
+                    } catch (final ClosedRegionFileException evicted) {
+                        RegionReopener.writeRaw(successor(chunk, true, evicted), pos(chunk), normalized);
+                    }
                 } finally {
                     markDirty();
                 }
@@ -208,28 +254,23 @@ public class HorizonLinearRegionFile extends RegionFile implements AbstractRegio
         };
     }
 
-    // ---- lifecycle: core durability, then super cleanup + asset removal ----
+    // ---- lifecycle: core durability (super state is released at open) ----
 
     @Override
     public void flush() throws IOException {
-        this.delegate.flush();
+        try {
+            this.delegate.flush();
+        } catch (final ClosedRegionFileException evicted) {
+            // The rejected flush waited for the eviction close: clean means saved.
+            if (this.delegate.isMarkedToSave()) {
+                throw evicted;
+            }
+        }
     }
 
     @Override
     public void close() throws IOException {
-        try {
-            this.delegate.close();
-        } finally {
-            try {
-                super.close();
-            } finally {
-                // Stale assets after a crash are inert 0-byte files in the
-                // system temp dir, never in world folders; the dir only
-                // deletes when empty, so a shared dir is never disturbed.
-                Files.deleteIfExists(this.asset);
-                Files.deleteIfExists(this.assetDir);
-            }
-        }
+        this.delegate.close();
     }
 
     // ---- anvil-only state: inert by design (no sidecars, no recalc) ----
