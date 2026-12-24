@@ -35,10 +35,10 @@ errors, gaps, test_gaps, rows = [], [], [], []
 
 # Real test classes (file stem). Suites (*Suite) never count: they prove nothing alone.
 tests = set()
-for base in ("linear-core", "versions"):
+for base in ("core", "linear-core", "versions"):
     for d, dirs, files in os.walk(os.path.join(root, base)):
         dirs[:] = [x for x in dirs if x not in ("build", ".gradle", "removed")]
-        tests.update(f[:-5] for f in files if f.endswith("Test.java"))
+        tests.update(os.path.splitext(f)[0] for f in files if f.endswith(("Test.java", "Test.kt")))
 TEST_REF = re.compile(r"\b([A-Z]\w*Test)\b")
 cache = {}
 

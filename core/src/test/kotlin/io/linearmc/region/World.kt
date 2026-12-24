@@ -1,0 +1,59 @@
+package io.linearmc.region
+
+import io.linearmc.layout.BucketLayout
+import io.linearmc.layout.Golden
+import io.linearmc.layout.Layout
+import io.linearmc.layout.RegionImage
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import kotlin.random.Random
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+
+// Helpers that the region tests share.
+internal fun key(index: Int) = ChunkKey.of(index and 31, index shr 5)
+
+internal fun payload(seed: Int, size: Int = 200) = Random(seed).nextBytes(size).also { it.fill(7, 0, size / 2) }
+
+internal fun LinearRegion.write(index: Int, data: ByteArray) = write(key(index), ByteBuffer.wrap(data))
+
+internal fun RegionStore.bytes(index: Int): ByteArray? = read(key(index))?.use { it.readAllBytes() }
+
+internal fun open(path: Path) = LinearRegion(path, 6)
+
+// Copies a golden folder, a region with all its files, and returns its main path.
+internal fun copy(fixture: Golden.Fixture, folder: Path): Path {
+	val source = Golden.root.resolve(fixture.path)
+	val name = source.fileName.toString().removeSuffix(".swp")
+	for (file in listOf(name, "$name.swp")) source.resolveSibling(file).let { if (Files.exists(it)) Files.copy(it, folder.resolve(file)) }
+	return folder.resolve(name)
+}
+
+internal fun fixture(path: String) = Golden.fixtures.single { it.path == path }
+
+// Requires exactly the chunks of the fixture, except where change has another content (null = deleted).
+internal fun check(region: LinearRegion, fixture: Golden.Fixture, change: Map<Int, ByteArray?> = emptyMap()) {
+	val image = RegionImage(Layout.V3, 0)
+	for (index in 0 until 1024) {
+		if (index in change) assertArrayEquals(change[index], region.bytes(index), "${fixture.path}: chunk $index")
+		image.chunks[index] = if (index in change) null else region.chunk(index)
+		image.times[index] = if (index in change || image.chunks[index] == null) 0 else region.seconds(key(index))
+	}
+	Golden.compare(fixture.path, image, fixture.chunks - change.keys)
+}
+
+internal fun files(folder: Path): Map<String, ByteArray> = Files.walk(folder).use { walk ->
+	walk.filter(Files::isRegularFile).toList().associate { folder.relativize(it).toString() to Files.readAllBytes(it) }
+}
+
+internal fun same(before: Map<String, ByteArray>, after: Map<String, ByteArray>) {
+	assertEquals(before.keys, after.keys)
+	for ((name, bytes) in before) assertArrayEquals(bytes, after[name], name)
+}
+
+internal fun save(path: Path, image: RegionImage) = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use {
+	BucketLayout.write(it, image.grid, image.frames, image.hashes)
+}
