@@ -1,0 +1,214 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LinearMC <linearmc@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:01:00 -0300
+Subject: [PATCH] Linear saving
+
+A player file is never written before the chunks of its region:
+io.linearmc.server.HostSave captures both at each periodic save, logout and
+change of region. save-all saves every region on its own thread through
+RegionSave, and save-all flush tells when everything is on disk.
+
+Player files are replaced in one atomic step, and a save-off that nobody
+ends expires.
+
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index f1b703eb2dfdbd0a192a2e68ff479f9799e7f075..18bfd43a004e8f77420bb5eaf8f9b439b2f5c9c4 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1053,6 +1053,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             } // else: fall through to regular stop logic
+         }
+         // Folia end - region threading
++        io.linearmc.server.HostSave.beginStop(); // Linear
+         if (Thread.currentThread() == this.serverThread) this.executeAllRecentInternalTasks(); // Paper - execute tasks on stop
+         // CraftBukkit start - prevent double stopping on multiple threads
+         synchronized (this.stopLock) {
+@@ -1155,6 +1156,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         // Paper end - rewrite chunk system
+         // Paper start - Improved watchdog support - move final shutdown items here
+         Util.shutdownExecutors();
++        io.linearmc.server.HostSave.finishStop(); // Linear - after the last chunk write
+         this.onServerExit();
+         // Paper end - Improved watchdog support - move final shutdown items here
+     }
+@@ -1743,7 +1745,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         try {
+             this.isSaving = true;
+             if (playerSaveInterval > 0) {
+-                this.playerList.saveAll(playerSaveInterval);
++                io.linearmc.server.HostSave.savePlayers(this, this.playerList, playerSaveInterval); // Linear - save-off, and players after their chunks
+             }
+             if (region == null && fullSave) { // Folia - region threading - don't auto save level data
+                 this.saveGlobalData(false);
+@@ -3032,6 +3034,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             }
+         }
+ 
++        io.linearmc.server.HostSave.autoSaveChanged(this, enable, success); // Linear - a save-off that nobody ends
+         return success;
+     }
+ 
+diff --git a/net/minecraft/server/PlayerAdvancements.java b/net/minecraft/server/PlayerAdvancements.java
+index df4f74ccedd50fe50c857128d1cf73b92a64cda1..a839c9fcc26db3ea56d8ed5d66e28ab3ea63e80b 100644
+--- a/net/minecraft/server/PlayerAdvancements.java
++++ b/net/minecraft/server/PlayerAdvancements.java
+@@ -111,8 +111,8 @@ public class PlayerAdvancements {
+     }
+ 
+     private void load(final ServerAdvancementManager manager) {
+-        if (Files.isRegularFile(this.playerSavePath)) {
+-            try (Reader reader = Files.newBufferedReader(this.playerSavePath, StandardCharsets.UTF_8)) {
++        if (io.linearmc.save.PlayerFiles.isReadable(this.playerSavePath)) { // Linear
++            try (Reader reader = io.linearmc.save.PlayerFiles.reader(this.playerSavePath, StandardCharsets.UTF_8)) { // Linear
+                 JsonElement json = StrictJsonParser.parse(reader);
+                 PlayerAdvancements.Data data = this.codec.parse(JsonOps.INSTANCE, json).getOrThrow(JsonParseException::new);
+                 this.applyFrom(manager, data);
+@@ -134,7 +134,7 @@ public class PlayerAdvancements {
+         try {
+             FileUtil.createDirectoriesSafe(this.playerSavePath.getParent());
+ 
+-            try (Writer outputWriter = Files.newBufferedWriter(this.playerSavePath, StandardCharsets.UTF_8)) {
++            try (Writer outputWriter = io.linearmc.save.PlayerFiles.writer(this.playerSavePath, StandardCharsets.UTF_8)) { // Linear
+                 GSON.toJson(json, GSON.newJsonWriter(outputWriter));
+             }
+         } catch (IOException | JsonIOException e) {
+diff --git a/net/minecraft/server/commands/SaveAllCommand.java b/net/minecraft/server/commands/SaveAllCommand.java
+index 299991905c24a7018f8ac60d0c16e56fa43cd710..4066a17d9ff0e21c1e8938ad9c1a830e6c664283 100644
+--- a/net/minecraft/server/commands/SaveAllCommand.java
++++ b/net/minecraft/server/commands/SaveAllCommand.java
+@@ -23,13 +23,7 @@ public class SaveAllCommand {
+ 
+     private static int saveAll(final CommandSourceStack source, final boolean flush) throws CommandSyntaxException {
+         source.sendSuccess(() -> Component.translatable("commands.save.saving"), false);
+-        MinecraftServer server = source.getServer();
+-        boolean success = server.saveEverything(true, flush, true);
+-        if (!success) {
+-            throw ERROR_FAILED.create();
+-        }
+-
+-        source.sendSuccess(() -> Component.translatable("commands.save.success"), true);
++        io.linearmc.server.RegionSave.run(source, flush); // Linear - every region on its own thread
+         return Command.SINGLE_SUCCESS;
+     }
+ }
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index 4f52b4d4f1d64599435bb0c252764275e640b83e..4e2fd4d9ead9297f471a65106f96d366dcbe8af8 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -469,6 +469,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+     public void save(final boolean flushStorage) {
+         // Paper - rewrite chunk system
+         this.chunkMap.saveAllChunks(flushStorage);
++        if (flushStorage) io.linearmc.flush.FolderFlush.flushAll(true); // Linear
+     }
+ 
+     @Override
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index feb1a72f3d2765dacb354f34723ababec458a27e..ffa39893db5b3fe3454eb4c69a630af6aeebc62d 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1755,6 +1755,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+         EntityTreeNode passengerTree = this.makePassengerTree();
+ 
++        io.linearmc.server.HostSave.leave(this); // Linear - while this thread owns the player and the chunks
+         this.isChangingDimension = true;
+         origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION);
+         // reset player if needed, only after removal from world
+@@ -1885,6 +1886,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+     @Override
+     public void preChangeDimension() {
++        io.linearmc.server.HostSave.leave(this); // Linear - while this thread owns the player and the chunks
+         super.preChangeDimension();
+         this.stopUsingItem();
+     }
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index 8bc6dd5163861d2e10380acf07e6b3ed097f79b3..321557a2982797fcdd30b19e426b3575f657fb9e 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -535,7 +535,7 @@ public abstract class PlayerList {
+             player.drop(carried, false, net.minecraft.util.Prediction.PREDICTED);
+         }
+         // Paper end - Drop carried item when player has disconnected
+-        this.save(player);
++        io.linearmc.server.HostSave.save(player, () -> this.save(player)); // Linear - after the chunks of the region
+         if (player.isPassenger()) {
+             Entity vehicle = player.getRootVehicle();
+             if (vehicle.hasExactlyOnePlayerPassenger()) {
+diff --git a/net/minecraft/stats/ServerStatsCounter.java b/net/minecraft/stats/ServerStatsCounter.java
+index f5beb001b938072e78c0ead7e0ad0499784ed1cf..e3ac9e52e61fab52ffa70a4cccac5a368c720ea9 100644
+--- a/net/minecraft/stats/ServerStatsCounter.java
++++ b/net/minecraft/stats/ServerStatsCounter.java
+@@ -65,8 +65,8 @@ public class ServerStatsCounter extends StatsCounter {
+ 
+     public ServerStatsCounter(final MinecraftServer server, final Path file) {
+         this.file = file;
+-        if (Files.isRegularFile(file)) {
+-            try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
++        if (io.linearmc.save.PlayerFiles.isReadable(file)) { // Linear
++            try (Reader reader = io.linearmc.save.PlayerFiles.reader(file, StandardCharsets.UTF_8)) { // Linear
+                 JsonElement element = StrictJsonParser.parse(reader);
+                 this.parse(server.getFixerUpper(), element);
+             } catch (IOException e) {
+@@ -93,7 +93,7 @@ public class ServerStatsCounter extends StatsCounter {
+         try {
+             FileUtil.createDirectoriesSafe(this.file.getParent());
+ 
+-            try (Writer writer = Files.newBufferedWriter(this.file, StandardCharsets.UTF_8)) {
++            try (Writer writer = io.linearmc.save.PlayerFiles.writer(this.file, StandardCharsets.UTF_8)) { // Linear
+                 GSON.toJson(this.toJson(), GSON.newJsonWriter(writer));
+             }
+         } catch (IOException | JsonIOException e) {
+diff --git a/net/minecraft/world/level/storage/PlayerDataStorage.java b/net/minecraft/world/level/storage/PlayerDataStorage.java
+index 142a34eb046c87f16b73023c83218d8752922fbe..15681c5de389935a03f960ab027678d2d620c31a 100644
+--- a/net/minecraft/world/level/storage/PlayerDataStorage.java
++++ b/net/minecraft/world/level/storage/PlayerDataStorage.java
+@@ -28,10 +28,12 @@ public class PlayerDataStorage {
+         this.fixerUpper = fixerUpper;
+         this.playerDir = levelAccess.getLevelPath(LevelResource.PLAYER_DATA_DIR).toFile();
+         this.playerDir.mkdirs();
++        io.linearmc.save.PlayerFiles.quarantine(this.playerDir.toPath()); // Linear - temporary files of an interrupted save
+     }
+ 
+     public void save(final Player player) {
+         if (org.spigotmc.SpigotConfig.disablePlayerDataSaving) return; // Spigot
++        if (io.linearmc.server.PlayerHooks.save(this.playerDir.toPath(), player)) return; // Linear - written after the chunks of the region
+         try (ProblemReporter.ScopedCollector reporter = new ProblemReporter.ScopedCollector(player.problemPath(), LOGGER)) {
+             TagValueOutput output = TagValueOutput.createWithContext(reporter, player.registryAccess());
+             player.saveWithoutId(output);
+@@ -41,7 +43,7 @@ public class PlayerDataStorage {
+             NbtIo.writeCompressed(dataToStore, tmpFile);
+             Path realFile = playerDirPath.resolve(player.getStringUUID() + ".dat");
+             Path oldFile = playerDirPath.resolve(player.getStringUUID() + ".dat_old");
+-            Util.safeReplaceFile(realFile, tmpFile, oldFile);
++            io.linearmc.server.PlayerHooks.replace(realFile, tmpFile, oldFile); // Linear
+         } catch (Exception ignored) {
+             LOGGER.warn("Failed to save player data for {}", player.getPlainTextName(), ignored); // Paper - Print exception
+         }
+@@ -62,6 +64,10 @@ public class PlayerDataStorage {
+     }
+ 
+     private Optional<CompoundTag> load(final NameAndId nameAndId, final String suffix) {
++        // Linear start - a save that is not written yet is newer than the file
++        final CompoundTag staged = io.linearmc.server.PlayerHooks.load(this.playerDir.toPath(), nameAndId, suffix);
++        if (staged != null) return Optional.of(staged);
++        // Linear end
+         File realFile = new File(this.playerDir, nameAndId.id() + suffix);
+         // Spigot start
+         boolean usingWrongFile = false;
+@@ -96,7 +102,13 @@ public class PlayerDataStorage {
+             this.backup(nameAndId, ".dat");
+         }
+ 
+-        return optTag.or(() -> this.load(nameAndId, ".dat_old")).map(tag -> {
++        // Linear start - tell when a player resumes from the save before the last one
++        return optTag.or(() -> {
++            final Optional<CompoundTag> old = this.load(nameAndId, ".dat_old");
++            old.ifPresent(tag -> io.linearmc.save.PlayerFiles.warnFallback(nameAndId.name(), nameAndId.id()));
++            return old;
++        }).map(tag -> {
++        // Linear end
+             int version = NbtUtils.getDataVersion(tag);
+             return ca.spottedleaf.dataconverter.minecraft.MCDataConverter.convertTag(ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry.PLAYER, DataFixTypes.PLAYER, tag, version, ca.spottedleaf.dataconverter.minecraft.util.Version.getCurrentVersion());
+         });

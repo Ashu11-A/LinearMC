@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Stage a fork leg exactly as CI does (the CI actions call this script).
 #
-# usage: scripts/stage.sh <folia|canvas> [workdir] [--line <dir>] [--no-apply] [--overlay-only] [--no-tests]
-#   folia : clone/reset the pin, copy patches + core + tests, applyAllPatches
-#           (--no-apply: stop before applyAllPatches; CI applies itself)
+# usage: scripts/stage.sh <folia|canvas> [workdir] [--line <dir>] [--no-apply] [--overlay-only] [--no-tests] [--adapter-repo <dir>]
+#   folia : clone/reset the pin, build the adapter jar into <workdir>/linearmc-repo,
+#           copy patches, applyAllPatches (--no-apply: stop before it; CI applies itself)
+#           (--adapter-repo: use this Maven repository instead of building adapter/)
 #   canvas: clone/reset the pin, applyAllPatches, then the overlay
 #           (--overlay-only: the tree is already applied; overlay only)
 #   --line : version folder under versions/servers (default 26.3 for both legs)
@@ -13,15 +14,16 @@
 # ./gradlew :folia-server:rebuildAllServerFeaturePatches, copy the patch back.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-LEG="${1:?usage: scripts/stage.sh <folia|canvas> [workdir] [--line <dir>] [--no-apply] [--overlay-only] [--no-tests]}"
+LEG="${1:?usage: scripts/stage.sh <folia|canvas> [workdir] [--line <dir>] [--no-apply] [--overlay-only] [--no-tests] [--adapter-repo <dir>]}"
 shift
-WORK="$ROOT/proof/fork-$LEG"; LINE=""; APPLY=1; OVERLAY_ONLY=0; TESTS=1
+WORK="$ROOT/proof/fork-$LEG"; LINE=""; APPLY=1; OVERLAY_ONLY=0; TESTS=1; ADAPTER_REPO=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --line) LINE="${2:?--line needs a value}"; shift ;;
     --no-apply) APPLY=0 ;;
     --overlay-only) OVERLAY_ONLY=1 ;;
-    --no-tests) TESTS=0 ;;
+    --no-tests) TESTS=0 ;;   # canvas only: the Folia leg has no tests of its own
+    --adapter-repo) ADAPTER_REPO="$(realpath "${2:?--adapter-repo needs a value}")"; shift ;;
     -*) echo "unknown flag $1" >&2; exit 2 ;;
     *) WORK="$1" ;;
   esac
@@ -45,6 +47,29 @@ copy_core() { # $1 destination java root; stale core classes of an earlier run a
   local m
   for m in "$ROOT"/linear-core/*/src/net/linear; do copy_tree "$m" "$1/net/linear"; done
 }
+publish_adapter() { # $1 fork root; the fork resolves io.linearmc:adapter from <fork>/linearmc-repo. Sets ADAPTER_VERSION
+  local found
+  if [ -z "$ADAPTER_REPO" ]; then
+    ADAPTER_REPO="$ROOT/adapter/build/repo"
+    rm -rf "$ADAPTER_REPO"
+    # A fixed version, never a SNAPSHOT: the fork must resolve exactly this jar.
+    LINEARMC_PROJECT_VERSION="${LINEARMC_PROJECT_VERSION:-2.0.0-local}" "$ROOT/versions/plugins/horizon/1.0.0/gradlew" \
+      -p "$ROOT/adapter" publishAdapterPublicationToFolderRepository --console=plain -q
+  fi
+  found="$(find "$ADAPTER_REPO/io/linearmc/adapter" -mindepth 2 -name 'adapter-*.pom' 2>/dev/null)"
+  [ "$(printf '%s' "$found" | grep -c .)" = 1 ] || { echo "$ADAPTER_REPO must have exactly one version of io.linearmc:adapter" >&2; exit 1; }
+  ADAPTER_VERSION="$(basename "$(dirname "$found")")"
+  # paperweight leaves a missing library out of the server without a warning, so look into the jar here.
+  python3 - "${found%.pom}.jar" <<'EOP' || exit 1
+import sys, zipfile
+names = zipfile.ZipFile(sys.argv[1]).namelist()
+if 'io/linearmc/server/LinearFile.class' not in names or any(n.startswith('kotlin/') for n in names):
+    sys.exit(f'{sys.argv[1]}: wrong adapter jar (no LinearFile, or a Kotlin library that is not renamed)')
+EOP
+  rm -rf "$1/linearmc-repo"
+  cp -r "$ADAPTER_REPO" "$1/linearmc-repo"
+  echo "stage: adapter $ADAPTER_VERSION from $ADAPTER_REPO"
+}
 apply_gradle() {
   git -C "$WORK" config user.email >/dev/null || git -C "$WORK" config user.email "stage@linearmc.local"
   git -C "$WORK" config user.name >/dev/null || git -C "$WORK" config user.name "linearmc-stage"
@@ -65,17 +90,15 @@ fi
 if [ "$LEG" = folia ]; then
   LD="$ROOT/versions/servers/$LINE/folia"
   git -C "$WORK" clean -fdq -- folia-server/minecraft-patches/features folia-server/paper-patches/features
+  PATCHES="$LD/patches-next"   # the patches for the Kotlin adapter; patches/ has the Java ones until they are removed
+  [ -d "$PATCHES" ] || PATCHES="$LD/patches"
   for kind in minecraft paper; do
     cp "$ROOT/versions/servers/$LINE/common/$kind"-*.patch "$WORK/folia-server/$kind-patches/features/" 2>/dev/null || true
-    cp "$LD/patches/$kind"-*.patch "$WORK/folia-server/$kind-patches/features/"
+    cp "$PATCHES/$kind"-*.patch "$WORK/folia-server/$kind-patches/features/"
   done
-  python3 "$LD/build-hunk.py" "$WORK/folia-server/build.gradle.kts.patch"
-  copy_core "$WORK/folia-server/src/main/java"
-  rm -rf "$WORK/folia-server/src/test/java/net/linear"   # renamed/deleted tests must not linger
-  if [ "$TESTS" = 1 ]; then
-    mkdir -p "$WORK/folia-server/src/test/java/net/linear"
-    cp "$LD/tests"/*.java "$WORK/folia-server/src/test/java/net/linear/"
-  fi
+  publish_adapter "$WORK"
+  python3 "$LD/build-hunk.py" "$WORK/folia-server/build.gradle.kts.patch" "$ADAPTER_VERSION"
+  rm -rf "$WORK"/folia-server/src/{main,test}/java/net/linear   # the Java core and its tests, from an earlier run
   [ "$APPLY" = 0 ] || apply_gradle
   echo "stage: folia ready"
   exit 0
