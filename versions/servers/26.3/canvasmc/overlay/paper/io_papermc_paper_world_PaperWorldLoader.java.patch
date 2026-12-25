@@ -1,7 +1,7 @@
 Linear: runs the world upgrader also for --recreateRegionFiles alone
 
 diff --git a/src/main/java/io/papermc/paper/world/PaperWorldLoader.java b/src/main/java/io/papermc/paper/world/PaperWorldLoader.java
-index 72e73c26b..3481e2197 100644
+index 72e73c26b5..3481e21975 100644
 --- a/src/main/java/io/papermc/paper/world/PaperWorldLoader.java
 +++ b/src/main/java/io/papermc/paper/world/PaperWorldLoader.java
 @@ -161,7 +161,7 @@ public record PaperWorldLoader(MinecraftServer server, String levelId) {

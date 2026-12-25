@@ -1,63 +1,51 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: LinearMC <linearmc@users.noreply.github.com>
-Date: Mon, 29 Sep 2026 00:00:00 -0300
-Subject: [PATCH] LinearMC: net/minecraft/server/MinecraftServer.java
+Linear: players are saved after the chunks of their region, also by World#save and at the stop
 
-Ported from the Folia feature stack (minecraft-0017-Linear-save-drain.patch).
-Hunks kept in stack-apply order. Reconcile against Canvas base
-patches touching this file before staging (see PORT-PLAN.md).
-Coupled save (2026-11-26, same hunks as Folia minecraft-0020 / paper-0013): see net.linear.save.CoupledSave.
----
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index b2ed2ad367..5dff30bb40 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
-@@ -957,6 +957,14 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
-             result = true;
+@@ -1026,6 +1026,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             } // else: fall through to regular stop logic
          }
- 
-+        // Linear - stop drain (finding F fix): the close=true path skips
-+        // chunkSource.save, and Folia/Moonrise never flush or close vanilla
-+        // storages, so force-drain every tracked linear folder here. Runs on
-+        // server stop (saveAllChunks(..., close=true)) and explicit close-saves.
-+        // Idempotent, never throws.
-+        if (close) {
-+            net.linear.LinearFlushCoordinator.evictAll();
-+        }
-         // Paper start - split out global level data
-         return result;
+     // Folia end - region threading
++        io.linearmc.server.HostSave.beginStop(); // Linear
+         if (Thread.currentThread() == this.serverThread) this.executeAllRecentInternalTasks(); // Paper - execute tasks on stop
+         // CraftBukkit start - prevent double stopping on multiple threads
+         synchronized (this.stopLock) {
+@@ -1117,6 +1118,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         // Paper end - rewrite chunk system
+         // Paper start - Improved watchdog support - move final shutdown items here
+         Util.shutdownExecutors();
++        io.linearmc.server.HostSave.finishStop(); // Linear - after the last chunk write
+         this.onServerExit();
+         // Paper end - Improved watchdog support - move final shutdown items here
      }
-@@ -1671,8 +1679,10 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
-         final boolean fullSave = this.autosavePeriod > 0 && io.papermc.paper.threadedregions.RegionizedServer.getCurrentTick() % this.autosavePeriod == 0; // Folia - region threading
+@@ -1672,7 +1674,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
          try {
              this.isSaving = true;
--            if (io.canvasmc.canvas.GlobalConfiguration.getInstance().autosave.autosavePlayers && playerSaveInterval > 0) { // Canvas - region threading
-+            if (io.canvasmc.canvas.GlobalConfiguration.getInstance().autosave.autosavePlayers && playerSaveInterval > 0 && !region.world.noSave) { // Canvas - region threading // Linear - save-off pauses periodic player saves too
-+                if (!io.papermc.paper.linear.LinearCoupledSave.periodic(this)) { // Linear - coupled save: region captures replace the periodic player save
-                 this.playerList.saveAll(playerSaveInterval);
-+                } // Linear - coupled save
+             if (io.canvasmc.canvas.GlobalConfiguration.getInstance().autosave.autosavePlayers && playerSaveInterval > 0) { // Canvas - region threading
+-                this.playerList.saveAll(playerSaveInterval);
++                io.linearmc.server.HostSave.savePlayers(this, this.playerList, playerSaveInterval); // Linear - save-off, and players after their chunks
              }
              if (false && fullSave) { // Folia - region threading - don't auto save level data
                  this.saveGlobalData(false);
-@@ -2929,9 +2939,22 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+@@ -1829,10 +1831,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         // Canvas start - region threading - save all command
+         region.canvas$saveAllTicket.consumeIfPresent(ticket -> {
+             try {
+-                ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)region.world).moonrise$getChunkTaskScheduler().chunkHolderManager.saveAllChunksRegionised(
+-                    ticket.flush(), false, false, false, false, true, false
+-                );
+-                this.getPlayerList().saveAll();
++                if (!io.linearmc.server.HostSave.saveRegion(this, ticket.flush())) throw new IOException("The chunks of a region could not be saved"); // Linear - players after their chunks
+             } catch (final Throwable thrown) {
+                 ticket.exceptionPropagator().accept(thrown);
+             } finally {
+@@ -2929,6 +2928,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
              }
          }
  
-+        net.linear.save.SaveOffLease.onAutoSaveChanged(enable, success, this::linear$releaseSaveOffLease); // Linear - save-off lease
++        io.linearmc.server.HostSave.autoSaveChanged(this, enable, success); // Linear - a save-off that nobody ends
          return success;
      }
  
-+    // Linear start - save-off lease: a save-off nobody turns back on expires
-+    private void linear$releaseSaveOffLease() {
-+        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
-+            if (this.setAutoSave(true)) {
-+                final String message = net.linear.save.SaveOffLease.releaseMessage(net.linear.save.SaveOffLease.maxDurationSeconds());
-+                LOGGER.warn(message);
-+                org.bukkit.Bukkit.broadcast(net.kyori.adventure.text.Component.text(message, net.kyori.adventure.text.format.NamedTextColor.RED), org.bukkit.Server.BROADCAST_CHANNEL_ADMINISTRATIVE);
-+            }
-+        });
-+    }
-+    // Linear end - save-off lease
-+
-     public boolean isAutoSave() {
-         for (ServerLevel level : this.getAllLevels()) {
-             if (level != null && !level.noSave) {

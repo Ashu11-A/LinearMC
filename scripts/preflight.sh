@@ -124,11 +124,8 @@ for v in $VERSIONS; do
            "versions/servers/$v/canvasmc/overlay/paper/*.patch" \
            "versions/servers/$v/canvasmc/overlay/config/*.patch" \
            versions/servers/$v/canvasmc/OVERLAY.md \
-           versions/servers/$v/canvasmc/paper-server/src/main/java/io/papermc/paper/command/CommandLinear.java \
-           versions/servers/$v/canvasmc/paper-server/src/main/java/io/papermc/paper/linear/LinearStats.java \
-           versions/servers/$v/canvasmc/paper-server/src/main/java/io/papermc/paper/linear/LinearStartupConversion.java \
-           versions/servers/$v/canvasmc/tests/net/linear/LinearNmsTestSuite.java \
-           "versions/servers/$v/canvasmc/tests/net/linear/*.java"; do
+           versions/servers/$v/canvasmc/paper-server/src/main/java/io/papermc/paper/configuration/type/RegionFileFormat.java \
+           versions/servers/$v/canvasmc/tests/net/linear/LinearNmsTestSuite.java; do
     # shellcheck disable=SC2086
     found=$(ls "$SUPPLEMENT_DIR"/$f 2>/dev/null | wc -l)
     [ "$found" -ge 1 ] && ok "inventory $f" || nope "inventory $f (missing)"

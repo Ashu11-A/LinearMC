@@ -7,15 +7,9 @@ Upstream pin: Canvas `main` at `7b8da22c`, game version 26.3, build **#1060**.
 Pin source: upstream.canvas.properties in the parent folder.
 The Folia leg for this line is in `../folia/`.
 
-This leg uses the same post-apply overlay model as the earlier Canvas legs.
-Upstream source patches stay untouched, and the Linear hunks are applied after
-the upstream apply, each behind a check. `OVERLAY.md` next to this file has the
-details.
-
-Core storage logic comes from `linear-core` at the repo root during staging
-and is not stored here. The overlay patches, the Paper-side files and the tests
-are all in this folder. `overlay-next/` is the overlay for the Kotlin adapter;
-it is not staged yet.
+The Linear hunks are applied after the upstream apply, each folder behind a
+check, and only call the Kotlin adapter in `adapter/`. `OVERLAY.md` next to this
+file has the details.
 
 Canvas 26.1.2 and 26.2 have been unsupported since v1.1.4-release.1. Their legs
 are archived under `versions/servers/removed/` and are not built or tested.

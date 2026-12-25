@@ -64,7 +64,7 @@ class LinearFileTest {
 			Host.storage(folder).use { it.save(x * 32, 0, x) }
 		}
 		assertEquals(setOf("r.0.0.mca", "r.1.0.linear"), names())
-		Files.copy(Path.of("../core/src/test/resources/golden/blinear-master/r.-3.7.b_linear"), folder.resolve("r.-3.7.b_linear"))
+		Host.golden(folder.resolve("r.-3.7.b_linear"))
 		for (format in Format.entries) {
 			use(format)
 			Host.storage(folder).use { storage ->

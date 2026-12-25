@@ -70,7 +70,8 @@ object ConfigFile {
 	@Throws(IOException::class)
 	fun world(dimension: Path, defaults: Path) {
 		val format = section(defaults) + section(dimension.resolve("canvas-patch.yml"))
-		Config.world(dimension, values(format, format.text("format") ?: "LINEAR"))
+		// Canvas takes the name in any case, and the world must open with the same format.
+		Config.world(dimension, values(format, (format.text("format") ?: "LINEAR").uppercase()))
 	}
 
 	private fun section(file: Path): Map<*, *> {

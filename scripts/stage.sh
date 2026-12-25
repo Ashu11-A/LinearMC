@@ -62,9 +62,10 @@ publish_adapter() { # $1 fork root; the fork resolves io.linearmc:adapter from <
   # paperweight leaves a missing library out of the server without a warning, so look into the jar here.
   python3 - "${found%.pom}.jar" <<'EOP' || exit 1
 import sys, zipfile
-names = zipfile.ZipFile(sys.argv[1]).namelist()
-if 'io/linearmc/server/LinearFile.class' not in names or any(n.startswith('kotlin/') for n in names):
-    sys.exit(f'{sys.argv[1]}: wrong adapter jar (no LinearFile, or a Kotlin library that is not renamed)')
+for jar, needed in (sys.argv[1], 'LinearFile'), (sys.argv[1].replace('.jar', '-tests.jar'), 'HookTest'):
+    names = zipfile.ZipFile(jar).namelist()
+    if f'io/linearmc/server/{needed}.class' not in names or any(n.startswith(('kotlin/', 'net/jpountz/')) for n in names):
+        sys.exit(f'{jar}: wrong adapter jar (no {needed}, or a library that the server has or that is not renamed)')
 EOP
   rm -rf "$1/linearmc-repo"
   cp -r "$ADAPTER_REPO" "$1/linearmc-repo"
@@ -115,29 +116,28 @@ apply_family() { # $1 family, $2 git dir; --check the whole family first (never 
   for p in "$LG/overlay/$1"/*.patch; do git -C "$2" apply --check -p1 "$p" || { echo "overlay --check failed: $p" >&2; exit 1; }; done
   for p in "$LG/overlay/$1"/*.patch; do git -C "$2" apply -p1 --whitespace=nowarn "$p"; done
 }
+# Files of an earlier overlay that the patches do not touch.
+git -C "$WORK" clean -fdq -- canvas-server/src
+git -C "$WORK/paper-server" clean -fdq -- src
+publish_adapter "$WORK"
 apply_family nms "$WORK/canvas-server/src/minecraft/java"
-copy_core "$WORK/canvas-server/src/main/java"
 copy_tree "$LG/paper-server/src/main/java" "$WORK/paper-server/src/main/java"
 apply_family paper "$WORK/paper-server"
 apply_family config "$WORK"
-python3 - "$WORK/canvas-server/build.gradle.kts" <<'EOF'
+[ "$TESTS" = 0 ] || copy_tree "$LG/tests" "$WORK/canvas-server/src/test/java"
+python3 - "$WORK/canvas-server/build.gradle.kts" "$ADAPTER_VERSION" "$TESTS" <<'EOF'
 import re, sys
-p = sys.argv[1]
-s = open(p).read()
-zstd = '    implementation("com.github.luben:zstd-jni:1.5.6-8") // Linear - whole-region zstd (same coordinate as the Folia leg)\n'
-openhft = '    implementation("net.openhft:zero-allocation-hashing:2026.0") // Linear - XXH64 (same coordinate as Folia/Horizon)\n'
-if 'zstd-jni' not in s:
-    m = re.search(r'    implementation\("io\.canvasmc\.httpclient:httpclient:[^"]+"\)\n', s)
-    assert m, 'dependency anchor moved; update stage wiring'
-    s = s.replace(m.group(0), m.group(0) + zstd + openhft)
-elif 'zero-allocation-hashing' not in s:
-    m = re.search(r'    implementation\("com\.github\.luben:zstd-jni:[^"]+"\)[^\n]*\n', s)
-    assert m, 'zstd line moved; update stage wiring'
-    s = s[:m.end()] + openhft + s[m.end():]
-open(p, 'w').write(s)
+path, version, tests = sys.argv[1:]
+mark = ' // LinearMC\n'
+text = ''.join(line for line in open(path).read().splitlines(True) if not line.endswith(mark))
+added = [f'implementation("io.linearmc:adapter:{version}")', 'implementation("com.github.luben:zstd-jni:1.5.6-8")', 'implementation("net.openhft:zero-allocation-hashing:2026.0")']
+if tests == '1':
+    added += [f'testImplementation("io.linearmc:adapter:{version}:tests") {{ isTransitive = false }}', 'testRuntimeOnly("net.fabricmc:sponge-mixin:0.17.3+mixin.0.8.7")']
+anchor = re.search(r'    implementation\("io\.canvasmc\.httpclient:httpclient:[^"]+"\)\n', text)
+assert anchor, 'dependency anchor moved; update stage wiring'
+text = text[:anchor.end()] + ''.join(f'    {line}{mark}' for line in added) + text[anchor.end():]
+# A Maven repository, because the build leaves a jar from files(...) out of the server without a warning.
+text += 'repositories { exclusiveContent { forRepository { maven(rootDir.resolve("linearmc-repo")) }; filter { includeGroup("io.linearmc") } } }' + mark
+open(path, 'w').write(text)
 EOF
-rm -rf "$WORK/canvas-server/src/test/java/net/linear"
-if [ "$TESTS" = 1 ]; then
-  copy_tree "$LG/tests" "$WORK/canvas-server/src/test/java"
-fi
 echo "stage: canvas ready"

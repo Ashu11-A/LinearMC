@@ -14,6 +14,7 @@ import io.linearmc.flush.FolderFlush
 import io.linearmc.save.CoupledSave
 import io.papermc.paper.configuration.WorldConfiguration
 import java.io.IOException
+import java.lang.reflect.Proxy
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -39,6 +40,8 @@ import net.minecraft.world.level.Level
 import net.minecraft.world.level.storage.LevelResource
 import net.minecraft.world.level.storage.LevelStorageSource
 import net.minecraft.world.level.storage.ValueOutput
+import org.bukkit.Bukkit
+import org.bukkit.Server
 import org.bukkit.craftbukkit.CraftWorld
 import org.junit.jupiter.api.Assertions.assertTrue
 import sun.misc.Unsafe
@@ -109,6 +112,9 @@ internal class FakeServer : DedicatedServer(none(), none(), none(), none(), none
 			call(FolderFlush.Companion, "setPool", Class.forName("io.linearmc.flush.FlushPool").getConstructor().newInstance())
 			HostSave::class.java.getDeclaredField("last").apply { isAccessible = true }.set(null, null)
 			MinecraftServer::class.java.getDeclaredField("SERVER").apply { isAccessible = true }.set(null, server)
+			// The player storage asks it for the online mode, which is off.
+			val bukkit = Proxy.newProxyInstance(FakeServer::class.java.classLoader, arrayOf(Server::class.java)) { _, method, _ -> if (method.returnType == Boolean::class.java) false else null }
+			Bukkit::class.java.getDeclaredField("server").apply { isAccessible = true }.set(null, bukkit.takeIf { server != null })
 		}
 
 		// The core keeps these to its own tests, and their compiled names end with the name of its module.
@@ -243,10 +249,25 @@ internal class FakeSource : CommandSourceStack(none(), none(), none(), none(), n
 	}
 }
 
-// Runs action on a thread that owns every chunk and player on Paper.
+// Every tick thread owns the player on Paper. A fork gives a player without a connection to the thread of the global tick.
+private fun owner(task: Runnable): Thread {
+	val scheduler = "io.papermc.paper.threadedregions.TickRegionScheduler"
+	val type = try {
+		Class.forName("$scheduler\$TickThreadRunner")
+	} catch (_: ClassNotFoundException) {
+		return TickThread(task, "test tick")
+	}
+	fun Class<*>.field(name: String) = getDeclaredField(name).apply { isAccessible = true }
+	val regions = Class.forName("io.papermc.paper.threadedregions.RegionizedServer")
+	val thread = type.getConstructor(ThreadGroup::class.java, Runnable::class.java, String::class.java).apply { isAccessible = true }.newInstance(null, task, "test tick") as Thread
+	type.field("currentTickingTask").set(thread, regions.field("tickHandle").get(regions.field("INSTANCE").get(null)))
+	return thread
+}
+
+// Runs action on a thread that owns the player.
 internal fun <T> tick(action: () -> T): T {
 	val task = FutureTask(action)
-	TickThread(task, "test tick").start()
+	owner(task).start()
 	try {
 		return task.get(60, SECONDS)
 	} catch (e: java.util.concurrent.ExecutionException) {

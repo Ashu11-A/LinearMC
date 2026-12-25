@@ -78,8 +78,20 @@ tasks.shadowJar {
 	exclude("META-INF/maven/**", "META-INF/versions/**", "META-INF/*.kotlin_module")
 }
 
+// The tests for the forks, which run them on their own server. They need the names of the renamed Kotlin library too, but not the hooks of the plugin.
+val testJar = tasks.register<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>("testJar") {
+	archiveClassifier = "tests"
+	from(sourceSets.test.map { it.output })
+	from("../core/src/test/resources") { include("golden/**") }
+	relocate("kotlin", "io.linearmc.lib.kotlin")
+	exclude("io/linearmc/horizon/**", "mixins.linearmc.json", "META-INF/*.kotlin_module")
+}
+
 // The build tools of the forks leave out a jar that is not in a Maven repository.
 publishing {
-	publications.create<MavenPublication>("adapter") { from(components["shadow"]) }
+	publications.create<MavenPublication>("adapter") {
+		from(components["shadow"])
+		artifact(testJar)
+	}
 	repositories.maven(layout.buildDirectory.dir("repo")) { name = "folder" }
 }

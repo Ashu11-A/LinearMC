@@ -96,6 +96,9 @@ class ConfigFileTest {
 		val patched = world("patched", "region-format: {format: ANVIL}")
 		assertEquals(Format.ANVIL, Config.format(patched))
 		assertEquals(3, Config.level(patched))
+		for (name in listOf("linear", "Linear", "b_linear")) assertEquals(Format.LINEAR, Config.format(world("patched-$name", "region-format: {format: $name}")))
+		defaults.writeText("region-format: {format: linear}")
+		assertEquals(Format.LINEAR, Config.format(world("lowercase", null)))
 		assertEquals(Format.ANVIL, Config.format(world("unknown", "region-format: {format: V9}")))
 		assertEquals(Format.ANVIL, Config.format(world("blank", "region-format: {format: }")))
 		for ((n, text) in listOf("region-format: [", "- a", "region-format: 3").withIndex()) assertThrows(IOException::class.java) { world("bad$n", text) }

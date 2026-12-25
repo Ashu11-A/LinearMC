@@ -2,6 +2,7 @@ package io.linearmc.server
 
 import ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData.ReadResult
 import io.papermc.paper.configuration.GlobalConfiguration
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Callable
 import java.util.concurrent.FutureTask
@@ -44,6 +45,12 @@ internal object Host {
 		files.getMethod("setStep", Function1::class.java).invoke(files.getField("INSTANCE").get(null), action)
 	}
 
+	// A region in the oldest layout with a swap. The forks have it on the class path, and the adapter in the folder of the core.
+	fun golden(target: Path) {
+		val file = "golden/blinear-master/r.-3.7.b_linear"
+		(javaClass.classLoader.getResourceAsStream(file) ?: Files.newInputStream(Path.of("../core/src/test/resources", file))).use { Files.copy(it, target) }
+	}
+
 	fun <T> start(action: Callable<T>) = FutureTask(action).also { Thread(it).apply { isDaemon = true }.start() }
 }
 
@@ -59,7 +66,7 @@ internal fun RegionFileStorage.save(x: Int, z: Int, marker: Int?) = `moonrise$fi
 
 // The server takes null here, but its annotations deny it.
 @Suppress("UNCHECKED_CAST")
-private fun <T> allowNull(value: T?) = value as T
+internal fun <T> allowNull(value: T?) = value as T
 
 internal fun RegionFileStorage.load(x: Int, z: Int): Int? {
 	while (true) {

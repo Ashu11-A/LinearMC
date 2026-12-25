@@ -1,11 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: LinearMC <linearmc@users.noreply.github.com>
-Date: Thu, 26 Nov 2026 12:00:00 -0300
-Subject: [PATCH] LinearMC: net/minecraft/server/players/PlayerList.java
+Linear: the save at logout follows the chunks of the region
 
-Coupled save (2026-11-26, same hunks as Folia minecraft-0020 / paper-0013): see net.linear.save.CoupledSave.
----
 diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index 8ce8e5bb66..4c4064ccbb 100644
 --- a/net/minecraft/server/players/PlayerList.java
 +++ b/net/minecraft/server/players/PlayerList.java
 @@ -557,7 +557,7 @@ public abstract class PlayerList {
@@ -13,7 +9,7 @@ diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server
          }
          // Paper end - Drop carried item when player has disconnected
 -        this.save(player);
-+        io.papermc.paper.linear.LinearCoupledSave.save(this.server, player, () -> this.save(player)); // Linear - coupled save: the logout save follows the region's chunks
++        io.linearmc.server.HostSave.save(player, () -> this.save(player)); // Linear - after the chunks of the region
          if (player.isPassenger()) {
              Entity vehicle = player.getRootVehicle();
              if (vehicle.hasExactlyOnePlayerPassenger()) {

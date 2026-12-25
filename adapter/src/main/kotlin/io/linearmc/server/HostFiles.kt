@@ -32,6 +32,7 @@ import org.slf4j.LoggerFactory
  * After a conversion to `.mca` the server has a file of its own, and an old [LinearFile] works on that one, see [Entry.use].
  */
 object HostFiles {
+	private const val STAGING = "new_" // what the upgrader puts before the name of a folder
 	private val LOG = LoggerFactory.getLogger("LinearMC")
 	private val regions = ConcurrentHashMap<Path, Entry>() // by path without extension, which a conversion can change
 	private val collected = ReferenceQueue<LinearRegion>()
@@ -93,7 +94,7 @@ object HostFiles {
 	@Throws(IOException::class)
 	fun name(folder: Path, chunkX: Int, chunkZ: Int): String {
 		Regions.prepare(folder)
-		val format = Config.format(folder)
+		val format = format(folder, chunkX shr 5, chunkZ shr 5)
 		val path = Regions.hosted(Regions.resolve(folder, chunkX shr 5, chunkZ shr 5, format))
 		if (Regions.isBrokenLink(path, format) && Config.haltsOnBrokenLink(folder)) {
 			LOG.error("Linear region file {} is a broken symbolic link, crashing to prevent data loss", path)
@@ -101,6 +102,15 @@ object HostFiles {
 			throw IOException("LinearMC: refusing broken region symlink: $path")
 		}
 		return "${path.fileName}"
+	}
+
+	// The upgrader recreates the regions of a folder in one beside it, which no world has in its configuration. There each region keeps its format.
+	private fun format(folder: Path, x: Int, z: Int): Format {
+		val name = "${folder.fileName}"
+		if (!name.startsWith(STAGING)) return Config.format(folder)
+		val origin = folder.resolveSibling(name.removePrefix(STAGING))
+		val source = Regions.find(origin, x, z) ?: return Config.format(origin)
+		return if (isAnvil(source)) Format.ANVIL else Format.LINEAR
 	}
 
 	/** Whether a region has a file, where [path] is from [name]. Use it in place of [Files.exists], because a conversion may have moved the file just now. */
