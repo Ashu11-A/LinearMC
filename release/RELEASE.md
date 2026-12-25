@@ -46,8 +46,6 @@ on those versions use the Horizon plugin.
 The release page shows the sha256 of each asset. A local build is another file
 with another checksum. Check the one of the jar you deploy.
 
-<!-- TODO(release build in CI): the sha256 of the three v2.0.0-release.1 jars. -->
-
 ## 3. Install on a clean node
 
 These steps are for the Folia fork.

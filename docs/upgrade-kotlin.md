@@ -1,6 +1,5 @@
 # Upgrading to 2.0.0
 
-<!-- TODO(E5, old-worlds-smoke.sh and revert-smoke.sh on every leg): the list at the end names what those tests have to prove. Update it before the release. -->
 
 For servers that already run LinearMC. If you come from a server without it, use the [quick start](../README.md#quick-start).
 
@@ -119,20 +118,23 @@ Up to v1.4.0-release.2, a conversion can **delete a readable file** when another
 ls | grep -E '^r\..*\.(mca|linear|b_linear)$' | sed -E 's/\.(mca|linear|b_linear)$//' | sort | uniq -d
 ```
 
-## What is not proved yet
+## What was tested
 
-Proved by automated tests of the storage code alone:
+By automated tests of the storage code alone:
 
 - 200 generated regions in each of the five layouts were read with equal chunks and times.
 - 200 generated regions written by the new core were read by the last Java core with equal chunks and times.
 - 200 random sequences of writes, deletes, saves and reopens ended with the same chunks in both.
 
-Not proved yet:
+On real servers, on both forks and with the Horizon plugin on Paper 26.1.2, Paper 26.3, Folia 26.3 and CanvasMC 26.1.2:
 
-- Old worlds on a running server, and the way back to v1.4.0-release.2. <!-- TODO(old-worlds-smoke.sh, on every host) -->
-- The way back to `.mca` on a running server. <!-- TODO(revert-smoke.sh, on every host) -->
-- A plugin with its own Kotlin library beside LinearMC. <!-- TODO(kotlin-plugin-smoke.sh) -->
-- The order of player files and chunks with a real player. <!-- TODO(player-order-session.sh) -->
-- Real worlds on a running server. Speed was measured on three real regions, without a server.
-- Memory on a server with many open regions. No test is planned.
+- New worlds written by v1.4.0 as `.mca`, V1, V2, V3 and B_LINEAR were opened, got new chunks, and opened again in v1.4.0. Every stored chunk could be read. The forks used the published v1.4.0-release.2, the plugin an unpublished build of v1.4.0 with later fixes.
+- A `.mca` world was converted at the start, and converted back to `.mca`.
+- A world of the Folia fork was opened by the CanvasMC fork and back, and the other way round.
+- A plugin with its own Kotlin library ran beside the Horizon plugin.
+
+Not tested:
+
+- Worlds that were played for a long time, on a running server. The worlds of these tests were new. Speed was measured on three real regions, without a server.
+- Memory on a server with many open regions.
 - Long runs, network disks, and a power cut on real hardware. Crashes were only simulated, by making each step of a save fail in a test.
