@@ -34,7 +34,7 @@ When a chunk cannot be written, **all** waiting player files wait with it, witho
 
 If LinearMC cannot read the chunk writes of a server version, coupled save stays off and the log says `Coupled save stays OFF`.
 
-<!-- TODO(player-order-session.sh): the hosts of the scripted player. -->
+This was tested with three scripted players on both forks, and with the Horizon plugin on Paper 26.3, Folia 26.3 and CanvasMC 26.1.2. They moved items into chests, placed blocks, left, came back and were connected during `stop`. No item was lost or doubled. Not tested: a person playing, dropped items, death, portals, and a crash. A player who was just moved to land that is still being generated can be saved before that land is.
 
 ### save-all
 
