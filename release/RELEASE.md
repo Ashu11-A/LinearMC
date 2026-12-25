@@ -31,9 +31,8 @@ Supported matrix (v2.0.0-release.1):
 | CanvasMC 26.3 | `main` at `7b8da22c18ff9855568fea2acfb13cd5a864b7e1` | #1060 |
 | Horizon 1.0.0, for 26.1 to 26.3 | `main` at `31d1a1b70c8e0b5f5a62ded774bb9f1f8bf3e7bc`; compiled against Paper `26.1.2.build.74-stable` | #90 |
 
-`HORIZON_BUILD` is the build of Horizon, not of the Paper bundle. Folia 26.1.x
-and CanvasMC 26.1.2 and 26.2 are archived in `versions/servers/removed/`. Hosts
-on those versions use the Horizon plugin.
+`HORIZON_BUILD` is the build of Horizon, not of the Paper bundle. The forks
+exist only for 26.3: Paper, Folia and CanvasMC 26.1 and 26.2 use the Horizon plugin.
 
 | Component | Version |
 | --- | --- |

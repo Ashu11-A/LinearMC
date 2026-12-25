@@ -108,8 +108,7 @@ jobs:
           # names keep their shape. `version` is the grandparent line dir for servers
           # (26.3) and the plugin version dir (1.0.0) for horizon. A leg
           # is emitted only when it actually has content (see below): pins
-          # without patches, and archive-only folders such as
-          # versions/servers/removed/, are reported and skipped, never fail.
+          # without patches are reported and skipped, never fail.
           SERVER_DIR_MAP = {'canvas': 'canvasmc'}
           for prop in sorted(glob.glob('versions/*/*/upstream*.properties')):
               if prop.endswith('.example'):
@@ -229,9 +228,6 @@ jobs:
           # upstream pin at all): never fail, just report so the skip is visible.
           for linedir in sorted(glob.glob('versions/servers/*')):
               line = linedir.split('/')[-1]
-              if line in ('removed', 'common'):
-                  print(f'discover: versions/servers/{line} is not a build line; skipping')
-                  continue
               if not any(e['version'] == line for e in entries):
                   reason = 'no upstream pin' if not glob.glob(f'{linedir}/upstream*.properties') else 'pin but no leg content'
                   print(f'discover: {line} scaffold-only ({reason}); skipping line')

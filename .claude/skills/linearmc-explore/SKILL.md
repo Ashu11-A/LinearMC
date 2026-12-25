@@ -41,4 +41,3 @@ description: Map LinearMC code fast. Use when locating where a behaviour lives, 
   `new RegionFile` misses reads.
 - Plugins are disabled before the final save of the worlds, so `onDisable` proves nothing
   about the stop.
-- `versions/servers/removed/` still matches a search. Leave it out.
