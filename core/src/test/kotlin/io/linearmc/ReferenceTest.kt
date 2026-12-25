@@ -53,7 +53,6 @@ import org.junit.jupiter.api.io.TempDir
 /*
  * The Java core against this one, on regions made from fixed seeds. Temporary: it is deleted together with linear-core.
  * Expected differences, none of which these comparisons may hide:
- * - B2: a swap chunk with a bad hash. Java serves it, this core serves the master copy. See expectedDifferences.
  * - A swap chunk older than the one in the master. Java serves it, this core does not. See SwapReaderTest.
  * - B3: a swap without its master. Java does not find the region, this core makes it a `.linear` file. See expectedDifferences.
  * - Time of a position without a chunk: V1 keeps it and V3 drops it when its whole bucket is empty. Not compared.
@@ -212,7 +211,7 @@ class ReferenceTest {
 		}
 		val expected = open(Golden.root.resolve("blinear-master/r.-3.7.b_linear")).bytes(0)
 		assertArrayEquals(expected, open(write("b2", master)).bytes(0))
-		BufferedLinearRegionFile(write("b2-java", master), 6).use { assertFalse(expected.contentEquals(attempt { it.bytes(0) }), "B2: Java does not use the master copy") }
+		BufferedLinearRegionFile(write("b2-java", master), 6).use { assertArrayEquals(expected, it.bytes(0), "both use the master copy of a swap chunk with a bad hash") }
 		val lone = write("b3", null).parent
 		assertNull(net.linear.probe.LinearStorageProbe.probeExisting(lone, -3, 7), "B3: Java does not find it")
 		Regions.prepare(lone)
