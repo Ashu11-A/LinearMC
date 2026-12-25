@@ -9,7 +9,7 @@ description: Choose and run the right LinearMC tests - core and adapter JUnit, t
 
 | Layer | Command | Covers |
 | --- | --- | --- |
-| Static | `scripts/preflight.sh` | Inventory, pins, patches, config keys, parity, import lint |
+| Static | `scripts/preflight.sh` | Inventory, pins, patches, config keys, parity |
 | Core | `versions/plugins/horizon/1.0.0/gradlew -p core test` | Layouts with golden files, durability with a failure at each step, flush, save order, conversion, commands |
 | Adapter | the same with `-p adapter`, then again with `-PtestBundle=<pin>` | The adapter on the classes of each Paper version, with the mixins applied |
 | Mixins | `./gradlew test -PdevBundle=<pin>` in `versions/plugins/horizon/1.0.0/` | `MixinDescriptorsTest`: every hook is in that server |
@@ -29,9 +29,9 @@ options.
 | --- | --- |
 | `server-smoke.sh <dir> <loadgen\|forceload\|idle> <sec> [horizon] [format]` | Starts, writes, flushes and stops |
 | `migration-smoke.sh` | A world that was `.mca` keeps its chunks as Linear, and a clean stop without `save-all` loses nothing |
-| `revert-smoke.sh` | The way back to `.mca`, and the permissions |
+| `revert-smoke.sh` | The way back to `.mca`, and the stats commands on the console |
 | `unload-smoke.sh` | An unloaded region is on disk while the server still runs |
-| `save-barrier-smoke.sh` | `save-all flush` and its marker, the limit of `save-off`, coupled save |
+| `save-barrier-smoke.sh` | `save-all flush` and its marker, the limit of `save-off` |
 | `stoploss-smoke.sh` | The last writes before `stop` are on disk. It is a race: fewer than 6 boots prove nothing |
 | `eviction-smoke.sh` | Regions that leave a small cache under load do not go back to an older state |
 | `newregion-smoke.sh` | New regions that leave the cache before their first flush |

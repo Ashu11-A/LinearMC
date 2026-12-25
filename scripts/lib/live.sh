@@ -10,6 +10,8 @@
 #                                         function runs between two attempts (every 4 s)
 #   live_keep <markers>                   every marker position is still occupied in game
 #   live_check <label> <dir> [markers] [layout]   decode EVERY stored chunk under <dir> (WorldCheck.java)
+#   live_files <ext>                      number of region, entity and poi files with that ending
+#   live_single <label>                   no region is stored as .mca and .linear at the same time
 #   live_finish                           report, RESULT line, exit code
 # Marker files hold one "x y z block" per line (overworld).
 # Every halt counts failed chunk writes and failed reads of ALL chunks in the log, marked or not.
@@ -75,7 +77,8 @@ live_linear() {
 
 live_boot() {
   local phase="$1" format="$2"; shift 2
-  server_start "$phase.log" -Xms512M "-Xmx${HEAP:-1G}" "-Dlinearmc.format=$format" "$@" -jar "$LAUNCH" --nogui
+  # shellcheck disable=SC2086  # LIVE_ARGS: server arguments
+  server_start "$phase.log" -Xms512M "-Xmx${HEAP:-1G}" "-Dlinearmc.format=$format" "$@" -jar "$LAUNCH" --nogui ${LIVE_ARGS:-}
   if ! server_wait "$phase.log" 'Done (' "${BOOT_WAIT:-400}"; then
     bad "$phase: SERVER_NOT_READY"; server_stop 90; tail -n 15 "$phase.log" >> "$REPORT"; live_finish
   fi
@@ -139,6 +142,13 @@ live_check() {
   FAIL=1
   { grep '^BAD' <<< "$out" | head -n 40; grep -vE '^SLF4J|INFO' "check-$1.err" | head -n 10; } | tee -a "$REPORT"
   return 1
+}
+
+live_files() { find world \( -path '*/region/*' -o -path '*/entities/*' -o -path '*/poi/*' \) -name "*.$1" 2>/dev/null | wc -l; }
+live_single() {
+  local f both=0
+  while IFS= read -r f; do [ ! -f "${f%.mca}.linear" ] || both=$((both + 1)); done < <(find world -name '*.mca')
+  [ "$both" = 0 ] || bad "$1: $both regions are stored as .mca and .linear"
 }
 
 live_finish() {

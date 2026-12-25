@@ -13,7 +13,8 @@ has the rules that no change may break.
 You need Java 25. A fork build needs network access and about 5 GB of free memory.
 
 ```bash
-scripts/build.sh --mc 26.3                # Folia: proof/build-26.3/folia-server/build/libs/folia-paperclip-*.jar
+scripts/stage.sh folia                    # the fork, patched, in proof/fork-folia
+(cd proof/fork-folia && ./gradlew :folia-server:createPaperclipJar)   # folia-server/build/libs/folia-paperclip-*.jar
 scripts/validate-all.sh --jars            # tests every leg, and builds the jars of both forks and of the plugin
 ```
 
@@ -27,7 +28,7 @@ It finds staging mistakes in seconds that would cost a long CI build.
 
 ```bash
 scripts/stage.sh folia          # once: creates proof/fork-folia, which preflight reads
-scripts/preflight.sh            # inventory, pins, patches, parity, import lint
+scripts/preflight.sh            # inventory, pins, patches, parity
 scripts/preflight.sh --compile  # also compiles the fork
 scripts/preflight.sh --tests    # also runs the Linear suite on the fork
 ```
@@ -55,7 +56,7 @@ has the ones for CanvasMC.
   The next free numbers are `minecraft-0024` and `paper-0016`. Preflight expects
   exactly 3 `minecraft` and 2 `paper` patches, so change that check when you add one.
 - **Only calls.** A patch must not create files in `io/linearmc/` or `net/linear/`.
-  `scripts/stage-core.sh` refuses it.
+  Preflight refuses it.
 - **Anvil stays as it is.** What the server does with `.mca` files must not change,
   unless the change is about Anvil.
 - **Exact hunks.** paperweight uses `git am`, which refuses counts that `git apply`
@@ -98,24 +99,17 @@ together. The forks use the LZ4 of Minecraft.
 
 Each line has a folder `versions/servers/<line>/` with its pins
 (`upstream.properties`, `upstream.canvas.properties`) and its legs (`folia/`,
-`canvasmc/`). Start a Folia line with the script, never by copying folders:
+`canvasmc/`).
 
-```bash
-scripts/new-version.sh --dry-run 26.4.x ver/26.4.x <ref>   # shows the plan
-scripts/new-version.sh 26.4.x ver/26.4.x <ref>             # copies the newest line, pins it, applies the patches
-```
-
-1. Port each patch that was refused. Keep its name and number, so that lines can be
-   compared. Keep its behaviour, unless the new base forces a change.
-2. Check `MC_VERSION` in the new `upstream.properties`: the script guesses it.
-3. Run `scripts/preflight.sh`, and then `scripts/build.sh --mc 26.4.x`.
-4. Add the CanvasMC leg by hand when there is a Canvas pin.
-5. For Horizon, add `versions/plugins/horizon/upstream.horizon-<mc>.properties`. CI
+1. Copy the folder of the newest line, put the new pins in `upstream.properties`, and
+   run `scripts/stage.sh folia --line 26.4.x`. Port each patch that is refused. Keep its
+   name and number, so that lines can be compared. Keep its behaviour, unless the new
+   base forces a change.
+2. Run `scripts/preflight.sh`, and then build the jar as above.
+3. Add the CanvasMC leg by hand when there is a Canvas pin.
+4. For Horizon, add `versions/plugins/horizon/upstream.horizon-<mc>.properties`. CI
    tests every pin with that name.
-6. Update the table in [release/RELEASE.md](release/RELEASE.md#2-version-pins).
-
-The legs in `versions/servers/removed/` are an archive. Do not build one again
-without a port.
+5. Update the table in [release/RELEASE.md](release/RELEASE.md#2-version-pins).
 
 ## Leg parity
 

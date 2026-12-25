@@ -22,8 +22,6 @@ hold no rules:
 | CanvasMC fork 26.3 | `versions/servers/26.3/canvasmc/` | overlay patches, one per class |
 | Horizon plugin 1.0.0 | `versions/plugins/horizon/1.0.0/` | mixins (`src/main`) and Paper plugin (`src/plugin`), for Paper, Folia and CanvasMC 26.1 to 26.3 |
 
-`versions/servers/removed/` is an archive. Never build a leg from it without a port.
-
 ## Non-negotiable invariants
 
 1. **Leg parity.** Everything a user can see (command, flag, permission, config key,
@@ -63,9 +61,8 @@ $G -p adapter test                                   # adapter on the oldest ser
 $G -p adapter test -PtestBundle=<pin>                # the same classes on another server
 (cd versions/plugins/horizon/1.0.0 && ./gradlew test -PdevBundle=<pin>)   # mixins
 scripts/stage.sh <folia|canvas>                      # fork workspace in proof/fork-<leg>, as in CI
-scripts/preflight.sh [--compile|--tests]             # inventory, pins, patches, parity, import lint
+scripts/preflight.sh [--compile|--tests]             # inventory, pins, patches, parity
 scripts/parity-check.sh                              # capability contract
-python3 scripts/lint-java.py [--fix]                 # imports and qualified names
 scripts/audit-mixin-sites.sh <server.jar>            # every `new RegionFile` is redirected
 scripts/validate-all.sh [--jars]                     # all tests of every leg, one build at a time
 ```

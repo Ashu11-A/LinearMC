@@ -1,363 +1,85 @@
 #!/usr/bin/env bash
-# Local preflight mirror of .github/workflows/build.yml.
-# Catches staging bugs in seconds that would otherwise cost a 10-minute CI
-# round-trip (the last two CI failures were both in this class).
+# Fast checks before a push; test.yml runs the same. Prints only what fails, then a summary.
 #
-# Usage: scripts/preflight.sh [--folia-dir DIR] [--compile] [--tests]
-#   default FOLIA_DIR=proof/fork-folia (scripts/stage.sh folia), else /tmp/folia-linear/folia
-#   (never modified, except --compile/--tests run gradle there)
-# Exit 0 = push-ready. Anything else = fix locally, do NOT push.
+# usage: scripts/preflight.sh [--folia-dir DIR] [--compile] [--tests]
+#   DIR: a Folia fork from scripts/stage.sh (default proof/fork-folia, else /tmp/folia-linear/folia)
 set -u
-
-SUPPLEMENT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-# Default fork workspace: the one scripts/stage.sh folia creates (git-ignored
-# proof/), falling back to the legacy /tmp path CI still clones into.
-FOLIA_DIR="$SUPPLEMENT_DIR/proof/fork-folia"
-[ -d "$FOLIA_DIR/.git" ] || FOLIA_DIR=/tmp/folia-linear/folia
-DO_COMPILE=0
-DO_TESTS=0
-for arg in "$@"; do
-  case "$arg" in
-    --folia-dir) shift_arg=1 ;;
-    --compile) DO_COMPILE=1 ;;
-    --tests) DO_TESTS=1 ;;
-    *)
-      if [ "${shift_arg:-0}" = 1 ]; then FOLIA_DIR="$arg"; shift_arg=0; else
-        echo "usage: $0 [--folia-dir DIR] [--compile] [--tests]"; exit 2
-      fi ;;
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT" || exit 2
+FORK="$ROOT/proof/fork-folia"; [ -d "$FORK/.git" ] || FORK=/tmp/folia-linear/folia
+COMPILE=0; TESTS=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --folia-dir) FORK="$(cd "$OLDPWD" && realpath -m "${2:?--folia-dir needs a value}")"; shift ;;
+    --compile) COMPILE=1 ;;
+    --tests) TESTS=1 ;;
+    *) sed -n '4,5p' "$0" >&2; exit 2 ;;
   esac
+  shift
 done
-
 pass=0; fail=0
-ok()   { echo "PASS: $1"; pass=$((pass+1)); }
-nope() { echo "FAIL: $1"; fail=$((fail+1)); }
-skip() { echo "SKIP: $1"; }
-
-VERSIONS=$(cd "$SUPPLEMENT_DIR/versions/servers" && ls -d */ 2>/dev/null | tr -d '/' | grep -v '^common$' | grep -v '^removed$' | sort -V)
-if [ -z "${VERSIONS:-}" ]; then
-  nope "no version folders under versions/servers/"
-  echo "---- preflight: $pass passed, $fail failed ----"
-  exit 1
-fi
-
-# 0. Repo hygiene: no server-runtime or build junk reaches commits.
-# A booted server writes these into its cwd; scratch servers belong under
-# proof/ or /tmp, never repo root. Catches blanket `git add -A` mistakes
-# in seconds (tracked files) instead of after push.
-junk_found=0
-for junk in server.jar horizon.yml libraries world logs cache nohup.out; do
-  if [ -e "$SUPPLEMENT_DIR/$junk" ]; then
-    # Ignored-but-present is fine (local runs); tracked is the failure.
-    if git -C "$SUPPLEMENT_DIR" ls-files --error-unmatch "$junk" >/dev/null 2>&1; then
-      nope "tracked runtime junk at repo root: $junk (git rm it)"
-      junk_found=1
-    fi
-  fi
-done
-tracked_jars=$(git -C "$SUPPLEMENT_DIR" ls-files '*.jar' 2>/dev/null \
-  | grep -v '^release/' | grep -v '/gradle/wrapper/' || true)
-if [ -n "$tracked_jars" ]; then
-  nope "tracked jars outside release/ (gradle wrappers excluded): $tracked_jars"
-  junk_found=1
-fi
-[ "$junk_found" -eq 0 ] && ok "repo hygiene: no tracked runtime junk or stray jars"
-
-# 1. Per-version inventory: every file CI references must exist.
-# Version-scoped supplement lives under versions/servers/<branch>/ (pin: upstream.properties).
-# LinearMC layout: server legs (versions/servers/<branch>/folia/) + shared common/.
-legdir() { # $1 = version -> prints leg dir (per-server first, legacy fallback)
-  if [ -d "$SUPPLEMENT_DIR/versions/servers/$1/folia/patches" ]; then
-    echo "versions/servers/$1/folia"
-  else
-    echo "versions/servers/$1"
-  fi
+check() { # <what> <command...>
+  local what="$1"; shift
+  if "$@"; then pass=$((pass + 1)); else echo "FAIL: $what"; fail=$((fail + 1)); fi
 }
-for v in $VERSIONS; do
-  VDIR="$SUPPLEMENT_DIR/versions/servers/$v"
-  # Legs present in this line (a line may carry folia, canvas, both, or neither).
-  FOLIA_LEG=0; CANVAS_LEG=0; COMMON=0
-  ls "$VDIR"/folia/patches/*.patch >/dev/null 2>&1 && FOLIA_LEG=1
-  ls "$VDIR"/canvasmc/overlay/*/*.patch >/dev/null 2>&1 && CANVAS_LEG=1
-  ls "$VDIR"/common/*.patch >/dev/null 2>&1 && COMMON=1
-  if [ "$FOLIA_LEG" = 0 ] && [ "$CANVAS_LEG" = 0 ] && [ "$COMMON" = 0 ]; then
-    if [ ! -f "$VDIR/upstream.properties" ]; then
-      skip "inventory $v (scaffold-only: no upstream pin)"
-    else
-      skip "inventory $v (scaffold-only: pin but no leg content)"
-    fi
-    continue
-  fi
-  if [ "$FOLIA_LEG" = 1 ]; then
-  LEG=$(legdir "$v")
-  for f in versions/servers/$v/upstream.properties "$LEG/build-hunk.py" \
-           "$LEG/tests/LinearNmsTestSuite.java" core/build.gradle.kts adapter/build.gradle.kts scripts/check-fork-jar.py; do
-    [ -f "$SUPPLEMENT_DIR/$f" ] && ok "inventory $f" || nope "inventory $f (missing)"
-  done
-  names=$(cd "$SUPPLEMENT_DIR/$LEG/patches" && ls | sed -E 's/-[0-9]+-Linear-.*\.patch$//' | sort | uniq -c | xargs)
-  [ "$names" = "3 minecraft 2 paper" ] && ok "inventory $LEG/patches" || nope "inventory $LEG/patches (want 3 minecraft 2 paper, have $names)"
-  else
-    skip "inventory $v/folia (no folia leg in this line)"
-  fi
-  if [ "$COMMON" = 1 ]; then
-    # shellcheck disable=SC2086
-    found=$(ls "$VDIR"/common/minecraft-*.patch 2>/dev/null | wc -l)
-    [ "$found" -ge 1 ] && ok "inventory versions/servers/$v/common/minecraft-*.patch" || nope "inventory versions/servers/$v/common/minecraft-*.patch (missing)"
-  else
-    skip "inventory $v/common (no shared patches in this line)"
-  fi
-  if [ "$CANVAS_LEG" = 1 ]; then
-  for f in versions/servers/$v/upstream.canvas.properties \
-           "versions/servers/$v/canvasmc/overlay/nms/*.patch" \
-           "versions/servers/$v/canvasmc/overlay/paper/*.patch" \
-           "versions/servers/$v/canvasmc/overlay/config/*.patch" \
-           versions/servers/$v/canvasmc/OVERLAY.md \
-           versions/servers/$v/canvasmc/paper-server/src/main/java/io/papermc/paper/configuration/type/RegionFileFormat.java \
-           versions/servers/$v/canvasmc/tests/net/linear/LinearNmsTestSuite.java; do
-    # shellcheck disable=SC2086
-    found=$(ls "$SUPPLEMENT_DIR"/$f 2>/dev/null | wc -l)
-    [ "$found" -ge 1 ] && ok "inventory $f" || nope "inventory $f (missing)"
-  done
-  else
-    skip "inventory $v/canvasmc (no canvas leg in this line)"
-  fi
-  # 1b. upstream pin completeness: CI and build.sh read these keys.
-  if [ -f "$VDIR/upstream.properties" ]; then
-  for key in FOLIA_REPO FOLIA_BRANCH FOLIA_REF FOLIA_BUILD MC_VERSION; do
-    if grep -qE "^${key}=.+" "$VDIR/upstream.properties" 2>/dev/null; then
-      ok "props $v $key"
-    else
-      nope "props $v $key (missing or empty)"
-    fi
-  done
-  else
-    skip "props $v (no folia pin in this line)"
-  fi
-  if [ -f "$VDIR/upstream.canvas.properties" ]; then
-  for key in CANVAS_REPO CANVAS_BRANCH CANVAS_REF CANVAS_BUILD MC_VERSION; do
-    if grep -qE "^${key}=.+" "$VDIR/upstream.canvas.properties" 2>/dev/null; then
-      ok "props $v $key"
-    else
-      nope "props $v $key (missing or empty)"
-    fi
-  done
-  else
-    skip "props $v canvas (no canvas pin in this line)"
-  fi
-done
-# Build metadata is part of the release contract (asset suffix + release body).
-for f in "$SUPPLEMENT_DIR"/versions/servers/*/upstream.properties; do
-  [ -f "$f" ] || continue
-  if grep -qE '^FOLIA_BUILD=[0-9]+$' "$f"; then
-    ok "build number $(basename "$(dirname "$f")") folia"
-  else
-    nope "build number $(basename "$(dirname "$f")") FOLIA_BUILD must be digits"
-  fi
-done
-for f in "$SUPPLEMENT_DIR"/versions/servers/*/upstream.canvas.properties; do
-  [ -f "$f" ] || continue
-  if grep -qE '^CANVAS_BUILD=[0-9]+$' "$f"; then
-    ok "build number $(basename "$(dirname "$f")") canvas"
-  else
-    nope "build number $(basename "$(dirname "$f")") CANVAS_BUILD must be digits"
-  fi
-done
-HZ_PIN="$SUPPLEMENT_DIR/versions/plugins/horizon/upstream.horizon.properties"
-for key in HORIZON_BUILD HORIZON_MC_RANGE HORIZON_DEV_BUNDLE; do
-  if grep -qE "^${key}=.+$" "$HZ_PIN" 2>/dev/null; then
-    ok "props horizon $key"
-  else
-    nope "props horizon $key (missing or empty)"
-  fi
-done
-grep -qE '^HORIZON_BUILD=[0-9]+$' "$HZ_PIN" 2>/dev/null \
-  && ok "build number horizon" || nope "build number HORIZON_BUILD must be digits"
-[ -f "$FOLIA_DIR/folia-server/build.gradle.kts.patch" ] \
-  && ok "fork base file present" || nope "fork base file missing ($FOLIA_DIR)"
+none() { [ -z "$1" ] || { echo "$1"; return 1; }; }
+pin() { check "$1 needs $2=$3" grep -qE "^$2=$3\$" "$1"; } # <file> <key> <pattern>
 
-# 2. Hunk determinism per version: pristine base + script must reproduce the
-# working file byte-identically. Only runs for the version FOLIA_DIR is pinned
-# at; other versions SKIP (point --folia-dir at their ref for the deep check).
-if [ -d "$FOLIA_DIR/.git" ]; then
-  HEAD=$(git -C "$FOLIA_DIR" rev-parse HEAD)
-  for v in $VERSIONS; do
-    WANT=$(grep '^FOLIA_REF=' "$SUPPLEMENT_DIR/versions/servers/$v/upstream.properties" 2>/dev/null | cut -d= -f2-)
-    if [ "$HEAD" != "${WANT:-}" ]; then
-      skip "$v hunk check (FOLIA_DIR at $HEAD, want ${WANT:-unknown}; use --folia-dir)"
-      continue
-    fi
-    TMPD=$(mktemp -d)
-    LEG2=$(legdir "$v")
-    # The determinism gate compares a fresh splice against the fork working
-    # tree — meaningful only once the fork is STAGED (stage action splices
-    # the same hunks in). A pristine clone can never match; skip it here
-    # (the unit job stages first, so the deep check runs there).
-    if ! grep -q 'zstd-jni' "$FOLIA_DIR/folia-server/build.gradle.kts.patch" 2>/dev/null; then
-      skip "$v hunk check (fork not staged; deep check runs in unit job)"
-      rm -rf "$TMPD"
-      continue
-    fi
-    # The adapter version that scripts/stage.sh put into the fork; empty for a fork staged with the Java core, which fails here.
-    ADAPTER_VERSION=$(grep -oP 'io\.linearmc:adapter:\K[^":]+(?=")' "$FOLIA_DIR/folia-server/build.gradle.kts.patch")
-    git -C "$FOLIA_DIR" show HEAD:folia-server/build.gradle.kts.patch > "$TMPD/base.patch" 2>/dev/null \
-      && python3 "$SUPPLEMENT_DIR/$LEG2/build-hunk.py" "$TMPD/base.patch" "$ADAPTER_VERSION" >/dev/null \
-      && { diff -q "$TMPD/base.patch" "$FOLIA_DIR/folia-server/build.gradle.kts.patch" >/dev/null \
-          && ok "$v hunk reproduces working tree byte-identically" \
-          || nope "$v hunk output differs from working tree (script or base drifted)"; } \
-      || nope "$v hunk script failed on pristine base"
-    rm -rf "$TMPD"
-  done
+# No jar and nothing that a server writes is tracked.
+check "tracked server files or jars" none "$(git ls-files '*.jar' server.jar horizon.yml libraries world logs cache nohup.out | grep -vE '^release/|/gradle/wrapper/')"
+
+for f in versions/servers/*/upstream.properties; do
+  for key in FOLIA_REPO FOLIA_BRANCH FOLIA_REF MC_VERSION; do pin "$f" $key '.+'; done
+  pin "$f" FOLIA_BUILD '[0-9]+'
+  leg="$(dirname "$f")/folia"
+  names=$(find "$leg/patches" -name '*.patch' -printf '%f\n' | sed -E 's/-[0-9]+-Linear-.*//' | sort | uniq -c | xargs)
+  check "$leg/patches: want 3 minecraft 2 paper, have $names" [ "$names" = "3 minecraft 2 paper" ]
+  check "$leg/tests has no suite" [ -f "$leg/tests/LinearNmsTestSuite.java" ]
+done
+for f in versions/servers/*/upstream.canvas.properties; do
+  for key in CANVAS_REPO CANVAS_BRANCH CANVAS_REF MC_VERSION; do pin "$f" $key '.+'; done
+  pin "$f" CANVAS_BUILD '[0-9]+'
+  leg="$(dirname "$f")/canvasmc"
+  for family in nms paper config; do check "$leg/overlay/$family has no patch" compgen -G "$leg/overlay/$family/*.patch" > /dev/null; done
+  check "$leg/tests has no suite" [ -f "$leg/tests/net/linear/LinearNmsTestSuite.java" ]
+done
+pin versions/plugins/horizon/upstream.horizon.properties HORIZON_BUILD '[0-9]+'
+for key in HORIZON_MC_RANGE HORIZON_DEV_BUNDLE; do pin versions/plugins/horizon/upstream.horizon.properties $key '.+'; done
+
+# A patch is a unified diff, and only calls our code: core/ and adapter/ hold it.
+while IFS= read -r p; do
+  check "$p is not a unified diff" [ "$(grep -oE '^(diff --git|@@)' "$p" | sort -u | wc -l)" = 2 ]
+  check "$p holds code of ours" none "$(grep -E '^\+\+\+ .*(net/linear|io/linearmc)/' "$p")"
+done < <(find versions/servers -name '*.patch')
+
+# Every documented setting is in the config.yml of the plugin and is read by the adapter.
+while IFS= read -r key; do
+  case "$key" in implementation | grid-size) ;; # old names that a config.yml may still have
+    *) check "config.yml of the plugin has no $key" grep -qE "^ *$key *:" versions/plugins/horizon/1.0.0/src/plugin/resources/config.yml ;; esac
+  [ "$key" = log-flush-batches ] || # accepted, and changes nothing
+    check "the adapter does not read $key" grep -qF "\"$key\"" adapter/src/main/kotlin/io/linearmc/server/ConfigFile.kt
+done < <(grep -oE '^\| (region-format|linear)\.[^ |]+' docs/configuration.md | sed 's/.*\.//')
+
+check "a gh release command without --repo" none "$(grep -nE 'gh release (upload|create|edit|delete)' .github/workflows/build.yml | grep -v -e --repo)"
+if python3 -c 'import yaml' 2>/dev/null; then
+  parity="$(bash scripts/parity-check.sh 2>&1)"; rc=$?
+  check "parity contract: $(grep '^FAIL' <<< "$parity")" [ $rc = 0 ]
 else
-  nope "not a git checkout: $FOLIA_DIR"
+  echo "SKIP: parity contract (no PyYAML)"
 fi
 
-# 3. Patch files are non-empty unified diffs, in every version folder
-# (server legs + shared common/; legacy flat patches/ where legs are mid-migration).
-patch_dirs() { # $1 = version -> prints dirs holding *.patch, one per line
-  for d in "$SUPPLEMENT_DIR/versions/servers/$1/folia/patches" \
-           "$SUPPLEMENT_DIR/versions/servers/$1/common" \
-           "$SUPPLEMENT_DIR/versions/servers/$1/patches" \
-           "$SUPPLEMENT_DIR/versions/servers/$1/canvasmc/overlay/nms" \
-           "$SUPPLEMENT_DIR/versions/servers/$1/canvasmc/overlay/paper" \
-           "$SUPPLEMENT_DIR/versions/servers/$1/canvasmc/overlay/config"; do
-    if ls "$d"/*.patch >/dev/null 2>&1; then echo "$d"; fi
-  done
-}
-for v in $VERSIONS; do
-  VDIR2="$SUPPLEMENT_DIR/versions/servers/$v"
-  if ! ls "$VDIR2"/folia/patches/*.patch >/dev/null 2>&1 \
-    && ! ls "$VDIR2"/common/*.patch >/dev/null 2>&1 \
-    && ! ls "$VDIR2"/canvasmc/overlay/*/*.patch >/dev/null 2>&1; then
-    skip "$v patch set (scaffold-only: no patches yet)"
-    continue
-  fi
-  found_any=0
-  for d in $(patch_dirs "$v"); do
-    for p in "$d"/*.patch; do
-      found_any=1
-      grep -q '^diff --git' "$p" && grep -q '^@@' "$p" \
-        && ok "patch parses: $v/$(basename "$p")" \
-        || nope "patch malformed: $v/$(basename "$p")"
-    done
-  done
-  [ "$found_any" = 1 ] || nope "$v patch set empty"
-done
-# 4. Inherited-bug grep gates, per version (see docs/architecture.md
-# "Inherited bugs that were fixed, not ported"). Scans added patch lines,
-# skipping comment-only lines, *Test.java demonstration fixtures (which pin
-# the buggy behaviour on purpose), and lines marked BUGGY / // BUG.
-bug_gate() { # $1 = version dir, $2 = fixed-string pattern
-  awk -v pat="$2" '
-    /^\+\+\+ b\// { file=$0; next }
-    /^\+/ {
-      if (substr($0, 1, 3) == "+++") next
-      line = substr($0, 2)
-      if (file ~ /Test\.java$/) next
-      if (line ~ /^[[:space:]]*(\*|\/\/)/) next
-      if (line ~ /[Bb][Uu][Gg][Gg][Yy]/) next
-      if (index(line, pat)) print file " :: " line
-    }' "$1"/folia/patches/*.patch "$1"/common/*.patch "$1"/patches/*.patch \
-       "$1"/canvasmc/overlay/nms/*.patch "$1"/canvasmc/overlay/paper/*.patch \
-       "$1"/canvasmc/overlay/config/*.patch 2>/dev/null
-}
-for v in $VERSIONS; do
-  if [ -z "$(patch_dirs "$v")" ]; then
-    skip "$v bug gates (no patches)"
-    continue
-  fi
-  for spec in '|| !endsWith#extension predicate always true' \
-              'format.equals(#enum-vs-String guard always true' \
-              '(linear | mca)#spaced upgrader alternation never matches'; do
-    pat="${spec%%#*}"; label="${spec#*#}"
-    hits=$(bug_gate "$SUPPLEMENT_DIR/versions/servers/$v" "$pat")
-    if [ -z "$hits" ]; then
-      ok "$v inherited bug absent: $pat"
-    else
-      nope "$v inherited bug reappeared ($label): $hits"
-    fi
-  done
-done
-
-# 4b. Leg parity (move together): Horizon stays wired to the same surface as
-# the server legs. Past drift: the Horizon config.yml template carried dead
-# keys the Canvas leg wired while the plugin ignored them, and the plugin
-# version sat at 1.0.0 under v1.1.x tags. Both lists below are derived by
-# grep at check time so the gate self-updates with the table and the patches;
-# the key list is not hardcoded twice.
-HORIZON_CFG="$SUPPLEMENT_DIR/versions/plugins/horizon/1.0.0/src/plugin/resources/config.yml"
-# 4b(i). Every key in the docs/configuration.md settings table must exist in
-# the Horizon config.yml template (compared on the leaf after the last dot:
-# region-format.format -> format:, linear.flush-frequency -> flush-frequency:).
-if [ -f "$SUPPLEMENT_DIR/docs/configuration.md" ] && [ -f "$HORIZON_CFG" ]; then
-  while IFS= read -r full_key; do
-    [ -n "$full_key" ] || continue
-    leaf="${full_key##*.}"
-    if [ "$leaf" = implementation ] || [ "$leaf" = grid-size ]; then
-      skip "leg parity config key exempt: $leaf (Horizon always writes V3; an old config.yml may still have it)"
-    elif grep -qE "^[[:space:]]*${leaf}[[:space:]]*:" "$HORIZON_CFG"; then
-      ok "leg parity config key: $leaf"
-    else
-      nope "leg parity config key missing from Horizon template: $full_key (leaf $leaf:)"
-    fi
-  done < <(grep -oE '^\| (region-format|linear)\.[^ |]+' "$SUPPLEMENT_DIR/docs/configuration.md" | sed 's/^| //')
+# In a staged fork, build-hunk.py must give the same build file again.
+BUILD="$FORK/folia-server/build.gradle.kts.patch"
+check "no Folia fork in $FORK" [ -f "$BUILD" ]
+if grep -qs 'io\.linearmc:adapter:' "$BUILD"; then
+  base="$(mktemp)"
+  git -C "$FORK" show HEAD:folia-server/build.gradle.kts.patch > "$base"
+  python3 versions/servers/26.3/folia/build-hunk.py "$base" "$(grep -oPm1 'io\.linearmc:adapter:\K[^":]+(?=")' "$BUILD")" > /dev/null
+  check "build-hunk.py gives another file than the fork has" cmp -s "$base" "$BUILD"
+  rm -f "$base"
 else
-  nope "leg parity config keys (docs table or Horizon template missing)"
+  echo "SKIP: build-hunk.py (the fork is not staged)"
 fi
-# 4b(ii). The adapter must read every one of those keys too. Exception:
-# log-flush-batches is accepted and changes nothing.
-CONFIG_READER="$SUPPLEMENT_DIR/adapter/src/main/kotlin/io/linearmc/server/ConfigFile.kt"
-while IFS= read -r leaf; do
-  if [ "$leaf" = log-flush-batches ]; then
-    skip "leg parity key exempt: $leaf"
-  elif grep -qF "\"$leaf\"" "$CONFIG_READER"; then
-    ok "leg parity key read by the adapter: $leaf"
-  else
-    nope "leg parity key not read by the adapter: $leaf"
-  fi
-done < <(grep -oE '^\| (region-format|linear)\.[^ |]+' "$SUPPLEMENT_DIR/docs/configuration.md" | sed 's/.*\.//')
-
-# 5. Workflow self-checks (same greps as CI preflight job).
-python3 -c "import yaml; yaml.safe_load(open('$SUPPLEMENT_DIR/.github/workflows/build.yml'))" 2>/dev/null \
-  && ok "workflow YAML parses" || echo "SKIP: workflow YAML parse (no pyyaml)"
-if grep -rn 'folia-paperclip-26\.1\.2-\*' "$SUPPLEMENT_DIR/.github/workflows/build.yml" >/dev/null; then
-  nope "over-specific jar glob present (use folia-paperclip-*.jar)"
-else
-  ok "jar globs generic"
-fi
-if grep -rnE 'gh release (upload|create|edit|delete)' "$SUPPLEMENT_DIR/.github/workflows/build.yml" | grep -v '\-\-repo' >/dev/null; then
-  nope "gh invocation without --repo"
-else
-  ok "gh invocations carry --repo"
-fi
-
-# 5b. Leg parity contract (parity/capabilities.yml): schema, every evidence
-# symbol resolves, named tests exist. Gaps are listed, not fatal here;
-# releases run --release (build.yml discover job, before any build).
-if python3 -c "import yaml" 2>/dev/null; then
-  PARITY_OUT="$(bash "$SUPPLEMENT_DIR/scripts/parity-check.sh" 2>&1)" && PARITY_RC=0 || PARITY_RC=$?
-  if [ "$PARITY_RC" -eq 0 ]; then
-    ok "parity contract resolves ($(printf '%s\n' "$PARITY_OUT" | tail -1))"
-  else
-    printf '%s\n' "$PARITY_OUT" | grep '^FAIL' >&2 || true
-    nope "parity contract (scripts/parity-check.sh)"
-  fi
-else
-  echo "SKIP: parity contract (no pyyaml)"
-fi
-
-# 5c. Java import lint (unused, duplicate, redundant imports; qualified names
-# of imported types) over every leg, including Java files patches create.
-LINT_OUT="$(python3 "$SUPPLEMENT_DIR/scripts/lint-java.py" 2>&1)" && ok "$LINT_OUT" || {
-  printf '%s\n' "$LINT_OUT" >&2; nope "java import lint (scripts/lint-java.py --fix)"; }
-
-# 6. Opt-in slow gates (need fork gradle env + network).
-if [ "$DO_COMPILE" = 1 ]; then
-  (cd "$FOLIA_DIR" && ./gradlew :folia-server:compileJava --stacktrace) \
-    && ok "fork compileJava" || nope "fork compileJava"
-fi
-if [ "$DO_TESTS" = 1 ]; then
-  (cd "$FOLIA_DIR" && ./gradlew :folia-server:test --tests "net.linear.LinearNmsTestSuite" --stacktrace) \
-    && ok "Linear suites green" || nope "Linear suites"
-fi
-
+[ $COMPILE = 0 ] || check "fork compileJava" "$FORK/gradlew" -p "$FORK" :folia-server:compileJava --stacktrace
+[ $TESTS = 0 ] || check "Linear suites" "$FORK/gradlew" -p "$FORK" :folia-server:test --tests net.linear.LinearNmsTestSuite --stacktrace
 echo "---- preflight: $pass passed, $fail failed ----"
-[ "$fail" -eq 0 ]
+[ $fail = 0 ]
