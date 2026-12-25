@@ -86,7 +86,7 @@ class CommandTest {
 
 	private fun reply(line: String, user: User = User()) = run(line, user).lines.single()
 
-	private fun convert(options: String): List<String> = run("convert world $options --execute").until("Your old files are still there")
+	private fun convert(options: String): List<String> = run("convert world $options --execute").until("Every old file was checked and replaced")
 
 	private fun golden(name: String, folder: String = "region"): Path = Files.copy(Golden.root.resolve("$name/r.-3.7.linear"), world.resolve("$folder/r.-3.7.linear"))
 
@@ -109,6 +109,17 @@ class CommandTest {
 			assertTrue(Regex("Convert [0-9a-f]{8} Finished 100% (\\d)/\\1 Tidying old files finished").matches(lines[1]), lines[1])
 			for (path in files(world).keys) assertEquals(Layout.V3, LayoutReader.layout(world.resolve(path)), "$options: $path")
 		}
+	}
+
+	@Test
+	fun `a job that leaves files says so`() {
+		golden("v1")
+		anvil("r.1.1")
+		Files.createFile(world.resolve("region/r.2.2.mca")) // no chunk is left in it
+		assertEquals("NOT COMPLETE: 1 file(s) left. Convert again later.", run("convert world --from mca --to linear --execute").until("NOT COMPLETE").last())
+		assertEquals(Layout.V1, LayoutReader.layout(world.resolve("region/r.-3.7.linear")))
+		convert("")
+		convert("") // nothing left to do
 	}
 
 	@Test
@@ -212,7 +223,7 @@ class CommandTest {
 		turns.release(5)
 		while ("Paused 20% 1/5" !in reply("queue list")) Thread.sleep(5)
 		Thread.sleep(150)
-		assertEquals(listOf("Old saves to new faster saves world", "Tidying old files r.0.0", "Try 1 of 3", "Your old files are still there"), run("queue status $name").lines.drop(1))
+		assertEquals(listOf("Old saves to new faster saves world", "Tidying old files r.0.0", "Try 1 of 3", "An old file goes only after its copy is checked"), run("queue status $name").lines.drop(1))
 		turns.drainPermits()
 		assertTrue(reply("queue resume ${name.uppercase()}").endsWith(" resumed."))
 		assertTrue(reply("queue cancel $name").endsWith(" cancelled."))

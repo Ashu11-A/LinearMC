@@ -29,7 +29,6 @@ object StartupHost {
 	fun run(server: MinecraftServer): Boolean {
 		Regions.setAnvil(AnvilStore)
 		FolderFlush.setListener(FlushEvents)
-		LOG.info("Jobs were lost on restart. Start them again (0).\nYour old files are still there. Nothing changed.")
 		var converted = 0
 		for (stem in server.registryAccess().lookupOrThrow(Registries.LEVEL_STEM).registryKeySet()) {
 			if (!server.isRunning) return false

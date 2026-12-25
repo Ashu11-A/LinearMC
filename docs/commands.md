@@ -64,7 +64,7 @@ While a job converts a world to `.mca`, new regions of that world are `.mca` fil
 
 ### Check the result
 
-A region that the server is using is left as it is. The answer does **not** tell you: the job still ends with `Finished 100%`, and the log has a line for each such file:
+A region that the server is using is left as it is. The last line of the answer then says `NOT COMPLETE: <n> file(s) left. Convert again later.`, even after `Finished 100%`, and the log has a line for each file that was in use:
 
 ```text
 Linear conversion: <file> was left for later: <reason>
@@ -78,7 +78,7 @@ Run the same command without `--execute` to see what is left:
 
 The conversion is complete when the answer says `0 candidate file(s)`. If files are left, restart the server and convert again before players join.
 
-A finished job also says `Your old files are still there`. That is true only for files that were left or failed.
+When no file is left, the last line is `Every old file was checked and replaced`.
 
 ### When a region has more than one file
 

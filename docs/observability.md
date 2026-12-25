@@ -70,7 +70,6 @@ LinearMC: format=LINEAR level=6
 
 These are harmless:
 
-- `Jobs were lost on restart. Start them again (0).` appears at every start.
 - `<folder> has <n> regions in an old layout. Each one is rewritten as V3 the first time it changes.` is normal after an [upgrade](upgrade-kotlin.md).
 
 The lines that start with `[region-format]` are in [Configuration](configuration.md#log-lines-about-settings).

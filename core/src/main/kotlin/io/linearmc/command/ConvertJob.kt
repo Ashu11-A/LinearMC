@@ -35,6 +35,7 @@ internal class ConvertJob(val request: Action.Convert, val folders: List<Path>, 
 	private var started = 0L
 	private var done = 0
 	private var failed = 0
+	private var left = 0 // files that keep their old format
 	private var attempt = 1
 	private var step = ""
 	private var file = ""
@@ -91,7 +92,7 @@ internal class ConvertJob(val request: Action.Convert, val folders: List<Path>, 
 			Step.CONVERTED -> step = "Copying files"
 			Step.VALIDATED -> step = "Checking files"
 			Step.DELETED -> { step = "Tidying old files"; done++ }
-			Step.SKIPPED -> done++
+			Step.SKIPPED -> { done++; if (!result.detail.startsWith("already") && "had no data" !in result.detail) left++ }
 			Step.FAILED -> failed++
 		}
 	}
@@ -116,7 +117,7 @@ internal class ConvertJob(val request: Action.Convert, val folders: List<Path>, 
 	fun listLine() = fit("$name ${progress()}")
 
 	@Synchronized
-	fun statusLine() = fit("${progress()} ${if (step.isEmpty()) "" else "$step "}${left()}")
+	fun statusLine() = fit("${progress()} ${if (step.isEmpty()) "" else "$step "}${remaining()}")
 
 	// What a finished job tells the user who started it.
 	@Synchronized
@@ -131,13 +132,15 @@ internal class ConvertJob(val request: Action.Convert, val folders: List<Path>, 
 			state == JobState.FAILED -> advice
 			state == JobState.CANCELLED -> "Stopped by you. Start again if you want."
 			request.dryRun -> "Practice run, nothing changed"
-			else -> "Your old files are still there"
+			left > 0 -> "NOT COMPLETE: $left file(s) left. Convert again later."
+			state == JobState.DONE -> "Every old file was checked and replaced"
+			else -> "An old file goes only after its copy is checked"
 		},
 	)
 
 	private fun progress() = "${state.text} ${if (total == 0) "--" else minOf(100, (done + failed) * 100 / total)}% ${done + failed}/$total"
 
-	private fun left(): String {
+	private fun remaining(): String {
 		val ended = done + failed
 		if (state.isFinal || ended > 0 && ended >= total) return "finished"
 		if (ended == 0) return "calculating"
