@@ -1,46 +1,41 @@
 #!/usr/bin/env bash
-# boot-and-wait.sh — start a paperclip jar, wait for `Done (` in its log, then
-# kill it. Replaces `timeout 300 java -jar ... || true` (which idles the full
-# 300s AFTER the server is already up): a boot that reaches Done in ~60s now
-# costs ~60s instead of 300s.
+# Starts a paperclip jar, waits for `Done (` in its log and stops it with the `stop` command.
 #
 # Usage: boot-and-wait.sh <jar> <workdir> <logfile> <max-wait-secs>
-# Exit 0 iff `Done (` appears in the log within the wait window.
-# The server is ALWAYS killed before exit (no stray Java on the runner).
+# Exit 0 only if the server came up and then stopped by itself. A server that never
+# comes up, or hangs after `stop`, is killed as cleanup, and the check has failed.
 set -u
-JAR="$1"; DIR="$2"; LOG="$3"; MAXWAIT="${4:-240}"
+JAR="$1"; DIR="$2"; LOG="$3"; MAXWAIT="${4:-240}"; STOPWAIT=120
 
 cd "$DIR" || exit 1
 echo "eula=true" > eula.txt
 : > "$LOG"
-java -jar "$JAR" --nogui > "$LOG" 2>&1 &
+PIPE="$(mktemp -u)"; mkfifo "$PIPE" || exit 1
+java -jar "$JAR" --nogui < "$PIPE" > "$LOG" 2>&1 &
 SRV=$!
+exec 3> "$PIPE"; rm -f "$PIPE"
+trap '' PIPE
 echo "boot-and-wait: pid $SRV booting $JAR (cap ${MAXWAIT}s)"
 
-elapsed=0
-while [ "$elapsed" -lt "$MAXWAIT" ]; do
-  if grep -q 'Done (' "$LOG" 2>/dev/null; then
-    echo "boot-and-wait: Done after ~${elapsed}s"
-    break
-  fi
-  if ! kill -0 "$SRV" 2>/dev/null; then
-    echo "boot-and-wait: server exited early (no Done)"
-    break
-  fi
-  sleep 5
-  elapsed=$((elapsed + 5))
+fail() {
+	echo "boot-and-wait: FAIL: $1; tail:"
+	tail -n 40 "$LOG"
+	if kill "$SRV" 2>/dev/null; then sleep 10; kill -9 "$SRV" 2>/dev/null; fi
+	exit 1
+}
+
+for ((s = 0; ; s++)); do
+	grep -q 'Done (' "$LOG" && break
+	kill -0 "$SRV" 2>/dev/null || fail "the server ended before Done"
+	((s < MAXWAIT)) || fail "no Done within ${MAXWAIT}s"
+	sleep 1
 done
+echo "boot-and-wait: Done after about ${s}s"
 
-kill "$SRV" 2>/dev/null || true
-sleep 5
-kill -9 "$SRV" 2>/dev/null || true
-wait "$SRV" 2>/dev/null || true
-
-if grep -q 'Done (' "$LOG" 2>/dev/null; then
-  echo "boot-and-wait: OK"
-  grep -ciE '^\[.*ERROR\]' "$LOG" || true
-  exit 0
-fi
-echo "boot-and-wait: FAIL — no 'Done (' within ${MAXWAIT}s; tail:"
-tail -n 40 "$LOG"
-exit 1
+echo stop >&3
+for ((s = 0; s < STOPWAIT; s++)); do kill -0 "$SRV" 2>/dev/null || break; sleep 1; done
+kill -0 "$SRV" 2>/dev/null && fail "still running ${STOPWAIT}s after stop"
+wait "$SRV"; rc=$?
+[ "$rc" = 0 ] || fail "the server ended with code $rc"
+echo "boot-and-wait: OK, stopped after about ${s}s"
+grep -ciE '^\[.*ERROR\]' "$LOG" || true

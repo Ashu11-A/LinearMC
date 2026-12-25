@@ -7,8 +7,8 @@ name: build
 # they prove the shipped jar boots and emits .linear).
 #
 # Speed design (see run 36887591484 analysis: ~25min -> ~10min):
-#   * boots are fast-kill (boot-and-wait.sh via the boot-smoke action): the
-#     server is killed as soon as `Done (` lands instead of idling a fixed
+#   * boots are short (boot-and-wait.sh via the boot-smoke action): the
+#     server gets `stop` as soon as `Done (` lands instead of idling a fixed
 #     `timeout 300` per boot (~12min saved per fork job);
 #   * the post-patch fork tree is cached (fork-cache): clone + git am are
 #     skipped on exact key hits (upstream ref + every supplement input);
@@ -44,7 +44,7 @@ env:
   # `docker image prune` when the runner already has this much room.
   DISK_NEED_GB: 25
   # How long one smoke boot may take to reach `Done (` before it fails.
-  # boot-and-wait.sh kills the server the moment Done lands, so healthy
+  # boot-and-wait.sh stops the server the moment Done lands, so healthy
   # boots cost ~60-90s; this cap only binds on genuinely stuck boots.
   SMOKE_TIMEOUT_SECS: 240
 

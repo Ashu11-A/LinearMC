@@ -1,6 +1,6 @@
 name: boot-smoke
 description: >
-  Boot a built paperclip jar once (fast: boot-and-wait.sh kills the server as
+  Boot a built paperclip jar once (fast: boot-and-wait.sh stops the server as
   soon as `Done (` lands instead of idling a fixed `timeout 300`), then assert
   the LINEAR dispatch property for that boot. One boot per call; callers stack
   calls for multi-boot flows (canvas ANVIL = anvil boot + convert reboot).
@@ -37,7 +37,7 @@ inputs:
     required: false
     default: 'false'
   timeout-secs:
-    description: Cap for boot-and-wait.sh (server is killed on Done long before this except on failure).
+    description: Cap for boot-and-wait.sh (the server is stopped on Done, long before this).
     required: false
     default: '240'
 
