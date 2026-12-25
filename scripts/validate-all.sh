@@ -43,9 +43,8 @@ EOF
 stop_daemons() { for d in "$ROOT/versions/plugins/horizon/1.0.0" "$ROOT/proof/fork-folia" "$ROOT/proof/fork-canvas"; do
   [ -x "$d/gradlew" ] && (cd "$d" && ./gradlew --stop -q >/dev/null 2>&1); done; }
 
-step core env CORE_LIBS="$ROOT/proof/corelibs" bash "$ROOT/linear-core/build.sh"
 GRADLE="$ROOT/versions/plugins/horizon/1.0.0/gradlew"
-step kotlin-core "$GRADLE" -p "$ROOT/core" cleanTest test --console=plain && SUMMARY+=("     $(junit_sum "$ROOT/core/build/test-results/test")")
+step core "$GRADLE" -p "$ROOT/core" cleanTest test --console=plain && SUMMARY+=("     $(junit_sum "$ROOT/core/build/test-results/test")")
 for props in "$ROOT"/versions/plugins/horizon/upstream.horizon-26.*.properties; do # the oldest one first: it compiles the classes
   pin="$(grep '^HORIZON_DEV_BUNDLE=' "$props" | cut -d= -f2-)"
   step "adapter-$pin" "$GRADLE" -p "$ROOT/adapter" cleanTest test --console=plain -PtestBundle="$pin" && SUMMARY+=("     $(junit_sum "$ROOT/adapter/build/test-results/test")")

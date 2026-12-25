@@ -2,15 +2,15 @@
 # Golden region fixtures, written by the Java linear-core.
 #   golden.sh <folder>            write them (the folder must be empty or missing)
 #   golden.sh --verify <folder>   read them back with the Java core and compare with manifest.tsv
-# Needs linear-core/ (sources and tests). It stops working once linear-core is removed; the fixtures stay valid.
+# The Java core comes from the tag v1.4.0-release.2, the last version that has it.
 # Jars and classes go to proof/golden/ (git-ignored).
 set -euo pipefail
 mode=write
 [ "${1:-}" = --verify ] && { mode=verify; shift; }
 [ $# = 1 ] || { echo "usage: golden.sh [--verify] <folder>" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"; root="$(cd "$here/../.." && pwd)"
-out="$(realpath -m "$1")"; build="$root/proof/golden"; core="$root/linear-core"
-[ -d "$core" ] || { echo "linear-core is gone: these fixtures can no longer be regenerated" >&2; exit 1; }
+out="$(realpath -m "$1")"; build="$root/proof/golden"; core="$build/ref/linear-core"
+rm -rf "$build/ref"; mkdir -p "$build/ref"; git -C "$root" archive v1.4.0-release.2 linear-core | tar -x -C "$build/ref"
 if [ $mode = write ] && [ -e "$out" ] && [ -n "$(ls -A "$out")" ]; then
 	echo "refusing to overwrite non-empty $out" >&2; exit 1
 fi

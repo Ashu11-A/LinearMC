@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Guard: no leg patch holds code of ours. A patch only calls it, so the guard fails on
 #   * every hunk of a file in io/linearmc/ (owned by core/ and adapter/);
-#   * every hunk of a file in net/linear/ (owned by linear-core/).
+#   * every hunk of a file in net/linear/ (the package of the old Java core).
 # (Retired replay direction: this script used to stage net/linear/* out of
 # the patches into common/linear-core/src; core is now the source of truth,
 # so replaying from patches would resurrect stale duplicates.)
@@ -17,7 +17,7 @@ VD="$SUPPLEMENT_DIR/versions/servers/$MC"
 hunks() { grep -rn "^+++.*$1/" "$VD/folia/patches" "$VD/common" "$VD/canvasmc/patches" "$VD/canvasmc/overlay" 2>/dev/null; }
 OFFENDERS="$(hunks net/linear; hunks io/linearmc)"
 if [ -n "$OFFENDERS" ]; then
-  echo "stage-core GUARD FAIL: net/linear/* and io/linearmc/* belong in linear-core/, core/ and adapter/, not in patches:" >&2
+  echo "stage-core GUARD FAIL: net/linear/* and io/linearmc/* belong in core/ and adapter/, not in patches:" >&2
   echo "$OFFENDERS" >&2
   exit 1
 fi

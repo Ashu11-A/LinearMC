@@ -3,7 +3,7 @@
 # also a world the Java version can read.
 #   probe_build                 compiles it once into proof/probe/ (git-ignored); sets PROBE_CP
 #   probe_java <class> <args>   runs WorldCheck or RegionChunkProbe
-# Sources: linear-core at the tag $PROBE_REF, or the working tree when the tag is not there.
+# Sources: linear-core at the tag $PROBE_REF, the last version in Java. A shallow clone has to fetch that tag.
 PROBE_REF="${PROBE_REF:-v1.4.0-release.2}"
 PROBE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
@@ -24,11 +24,7 @@ LIBS
   stamp="$PROBE_REF $(cat "$PROBE_ROOT/scripts/RegionChunkProbe.java" "$PROBE_ROOT/scripts/lib/WorldCheck.java" | sha256sum)"
   [ "$(cat "$dir/stamp" 2>/dev/null)" = "$stamp" ] && return 0
   rm -rf "$dir/src" "$dir/classes"; mkdir -p "$dir/src" "$dir/classes"
-  if git -C "$PROBE_ROOT" rev-parse -q --verify "$PROBE_REF^{commit}" > /dev/null; then
-    git -C "$PROBE_ROOT" archive "$PROBE_REF" linear-core | tar -x -C "$dir/src" || return 1
-  else
-    cp -r "$PROBE_ROOT/linear-core" "$dir/src/" || return 1
-  fi
+  git -C "$PROBE_ROOT" archive "$PROBE_REF" linear-core | tar -x -C "$dir/src" || { echo "cannot read $PROBE_REF: git fetch origin tag $PROBE_REF" >&2; return 1; }
   find "$dir/src" -path '*/src/net/*.java' > "$dir/sources.txt"
   javac -J-Xmx512m -nowarn -proc:none -d "$dir/classes" -cp "$PROBE_CP" @"$dir/sources.txt" \
     "$PROBE_ROOT/scripts/RegionChunkProbe.java" "$PROBE_ROOT/scripts/lib/WorldCheck.java" 2> "$dir/javac.log" || { cat "$dir/javac.log" >&2; return 1; }

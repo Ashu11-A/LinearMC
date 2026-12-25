@@ -7,8 +7,7 @@ description: >
   fails loudly instead of landing half-applied. Stable matrix id `canvas`
   maps to the `canvasmc/` leg dir. Never stage pre-apply: the generated
   dirs do not exist yet and weaver output generation must not meet stray
-  files. Core copy (step 2) is root-relative (linear-core/ at repo root)
-  and needs no leg-path change.
+  files.
 
 inputs:
   version:

@@ -4,10 +4,6 @@ import io.linearmc.save.CoupledSave
 import io.linearmc.save.PlayerFiles
 import java.nio.file.Path
 import java.util.function.Consumer
-import net.linear.config.LinearFileConfig
-import net.linear.config.LinearFormatOverride
-import net.linear.config.LinearPolicy
-import net.linear.probe.LinearFolderNames
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -115,13 +111,13 @@ class ConfigTest {
 		assertEquals(6, Config.level(folder("the_nether")))
 		assertEquals(
 			listOf(
-				LinearPolicy.unknownFormatMessage(),
-				LinearPolicy.badLevelMessage(0),
-				LinearPolicy.badFrequencyMessage(0),
+				"[region-format] Unknown region format, expected ANVIL, LINEAR or B_LINEAR. Falling back to ANVIL.",
+				"[region-format] linear.compression-level must be 1-22, got 0. Falling back to 6.",
+				"[region-format] linear.flush-frequency must be >= 1, got 0. Falling back to 10.",
 				"[region-format] linear.save-off-max-duration must be >= 0 (0 disables), got -1. Falling back to 120.",
 				"[coupled-save] interval must be >= 1 second, got 0. Falling back to 20.",
-				LinearPolicy.badWorkersMessage(-1),
-				LinearPolicy.badLdmMessage(-2),
+				"[region-format] linear.compression-workers must be >= 0, got -1. Falling back to 0.",
+				"[region-format] linear.long-distance-matching must be >= 0, got -2. Falling back to 0.",
 			),
 			lines,
 		)
@@ -195,53 +191,5 @@ class ConfigTest {
 			),
 			lines,
 		)
-	}
-
-	// The next two tests compare with the Java core, and go away together with linear-core.
-	@Test
-	fun `the Java core gives the same values and override lines`() {
-		val folder = folder("overworld")
-		val formats = listOf(null, "", " ", "BOGUS", "ANVIL", "anvil", "LINEAR", " Linear ", "B_LINEAR", "b_linear")
-		val levels = listOf(null, "", " ", "BOGUS", "0", "1", " 9 ", "+9", "22", "23", "-3", "6")
-		for (property in formats) for (file in formats) for (force in listOf(null, Format.ANVIL, Format.LINEAR)) {
-			compare("linearmc.format", property) {
-				LinearFileConfig.setFileValues(file, null)
-				LinearFormatOverride.set("$folder", force?.name)
-				Config.force(folder, force)
-				publish { format = file }
-				val expected = LinearPolicy.resolveFormatWithOverride(property, file, LinearPolicy.FALLBACK_FORMAT, "$folder")
-				assertEquals("$expected".removePrefix("B_"), Config.format(folder).name, "property $property, forced $force, file $file")
-			}
-		}
-		for (property in levels) for (file in listOf(null, 0, 1, 6, 9, 22, 23, -1)) {
-			compare("linearmc.compression-level", property) {
-				LinearFileConfig.setFileValues(null, file)
-				publish { level = file }
-				assertEquals(LinearFileConfig.resolveLevel(), Config.level(folder), "property $property, file $file")
-			}
-		}
-		LinearFormatOverride.clear("$folder")
-		LinearFileConfig.setFileValues(null, null)
-	}
-
-	private fun compare(property: String, value: String?, check: () -> Unit) {
-		restart()
-		if (value != null) System.setProperty(property, value)
-		check()
-		val expected = LinearFileConfig.overrideLineIfNeeded(property).map { it.replace("effective B_LINEAR", "effective LINEAR") }
-		assertEquals(expected.stream().toList(), lines.filter { "sysprop" in it })
-	}
-
-	@Test
-	fun `the Java core finds the same world for a folder`() {
-		val folders = listOf(
-			"/srv/world/region", "/srv/world/poi", "/srv/world", "/srv/world/DIM-1/region", "/srv/world/DIM1/entities",
-			"/srv/world/dimensions/minecraft/the_nether/region", "/srv/world/dimensions/pack/deep/cave/poi", "/srv/world/dimensions/odd/region",
-		)
-		for (folder in folders) {
-			publish(mapOf(LinearFolderNames.worldKey(folder) to WorldValues("LINEAR", 9, null)))
-			assertEquals(Format.LINEAR, Config.format(Path.of(folder)), folder)
-			assertEquals(9, Config.level(Path.of(folder)), folder)
-		}
 	}
 }

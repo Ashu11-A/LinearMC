@@ -18,7 +18,7 @@ checks every snapshot:
   CHUNK-MISSING   the chunk (floor(x)>>4, floor(z)>>4) is absent from the
                   snapshotted region file (.mca: header location entry;
                   .linear/.b_linear: scripts/RegionChunkProbe.java on the
-                  linear-core reader). Chunks are never removed, so a later
+                  released Java reader). Chunks are never removed, so a later
                   region copy missing the chunk is also a violation.
   REGION-MISSING  no region file exists at the player's position.
   (REGION-AFTER-DAT was removed: the debug write ms is logged after the
@@ -188,7 +188,7 @@ def mca_chunk(path, cx, cz):
 
 
 class Probe:
-    """Compiles linear-core + RegionChunkProbe once, then answers per region copy."""
+    """Compiles the Java reader and RegionChunkProbe once (scripts/lib/probe.sh), then answers per region copy."""
 
     def __init__(self, work):
         self.work = work
@@ -200,19 +200,8 @@ class Probe:
         if os.environ.get('PROBE_CP'):  # already compiled by scripts/lib/probe.sh
             self.cp = os.environ['PROBE_CP']
             return self.cp
-        libs = next((d for d in (os.environ.get('CORE_LIBS'), os.path.join(REPO, 'proof', 'corelibs'), '/tmp/opencode/corelibs')
-                     if d and os.path.isfile(os.path.join(d, 'lz4-java-1.10.1.jar'))), None)
-        if libs is None:
-            raise RuntimeError('no linear-core libs (set CORE_LIBS or run linear-core/build.sh once)')
-        deps = ':'.join(os.path.join(libs, j) for j in ('lz4-java-1.10.1.jar', 'zstd-jni.jar', 'openhft-hashing.jar', 'slf4j.jar', 'mojang-logging.jar'))
-        out = os.path.join(self.work, 'probe-classes')
-        os.makedirs(out, exist_ok=True)
-        srcs = [os.path.join(r, f) for r, _, fs in os.walk(os.path.join(REPO, 'linear-core'))
-                for f in fs if f.endswith('.java') and (os.sep + 'src' + os.sep) in os.path.join(r, f)]
-        srcs.append(os.path.join(HERE, 'RegionChunkProbe.java'))
-        subprocess.run(['javac', '-nowarn', '-d', out, '-cp', deps] + srcs, check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.cp = out + ':' + deps
+        script = '. "$0"; probe_build >&2 && printf %s "$PROBE_CP"'
+        self.cp = subprocess.run(['bash', '-c', script, os.path.join(HERE, 'lib', 'probe.sh')], check=True, capture_output=True, text=True).stdout
         return self.cp
 
     def chunk(self, region, cx, cz):

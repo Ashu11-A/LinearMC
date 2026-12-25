@@ -42,11 +42,6 @@ copy_tree() { # $1 source java root, $2 destination java root (relative paths ke
     mkdir -p "$2/$(dirname "$f")"; cp "$f" "$2/$f"
   done)
 }
-copy_core() { # $1 destination java root; stale core classes of an earlier run are removed first
-  rm -rf "$1/net/linear"
-  local m
-  for m in "$ROOT"/linear-core/*/src/net/linear; do copy_tree "$m" "$1/net/linear"; done
-}
 publish_adapter() { # $1 fork root; the fork resolves io.linearmc:adapter from <fork>/linearmc-repo. Sets ADAPTER_VERSION
   local found
   if [ -z "$ADAPTER_REPO" ]; then

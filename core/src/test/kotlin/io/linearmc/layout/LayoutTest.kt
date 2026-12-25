@@ -200,12 +200,12 @@ class LayoutTest {
 		val frame = Zstd.compress(raw)
 		val copy = file.copyOf(32) + frame + file.copyOfRange(file.size - 8, file.size)
 		ByteBuffer.wrap(copy).putInt(20, frame.size)
-		assertTrue(allocated { assertThrows(IOException::class.java) { LayoutReader.parse(copy, -1, 0) } } < 16 * SMALL, "V1")
+		assertTrue(allocated { assertThrows(IOException::class.java) { LayoutReader.parse(copy, -1, 0) } } < SMALL, "V1")
 		for (size in listOf(900 shl 20, 1 shl 30)) {
 			// magic, a window of 512 KiB, a size of 4 bytes, and data that is no block
 			val bad = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN).putInt(0xFD2FB528.toInt()).put(0x80.toByte()).put(0x48).putInt(size).put(0x19).array()
 			assertEquals(size.toLong(), Zstd.getFrameContentSize(bad))
-			assertTrue(allocated { assertThrows(IOException::class.java) { BucketCodec.decode(bad, BucketLayout.V3, 32) } } < 16 * SMALL, "frame of $size")
+			assertTrue(allocated { assertThrows(IOException::class.java) { BucketCodec.decode(bad, BucketLayout.V3, 32) } } < SMALL, "frame of $size")
 		}
 		val zeros = Zstd.compress(ByteArray(64 shl 20)) // real data that is far smaller when packed
 		assertEquals(64 shl 20, ZstdWorker.use { it.inflate(zeros) })

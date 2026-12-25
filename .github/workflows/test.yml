@@ -93,27 +93,6 @@ jobs:
         run: bash scripts/preflight.sh
 
 
-  core:
-    # linear-core: NMS-free source gate + every JUnit suite (format, codec,
-    # config, flush, convert, command). Fast (about a minute) and fork-free.
-    needs: [static]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
-
-      - name: Core build + unit tests
-        env:
-          CORE_LIBS: ${{ runner.temp }}/corelibs
-        run: bash linear-core/build.sh
-
   adapter:
     # The Kotlin core, and the adapter on every Paper bundle. The adapter is
     # compiled once against the oldest one (the first pin); the other runs use

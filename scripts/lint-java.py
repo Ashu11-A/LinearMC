@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_ROOTS = ["adapter", "linear-core", "versions/plugins", "versions/servers"]
+DEFAULT_ROOTS = ["adapter", "versions/plugins", "versions/servers"]
 SKIP = ("versions/servers/removed/",)
 
 IMPORT = re.compile(r"^\s*import\s+(static\s+)?([\w.]+?)(\.\*)?\s*;", re.M)
