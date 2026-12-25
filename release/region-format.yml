@@ -1,23 +1,26 @@
+# Defaults for the Folia fork. docs/configuration.md lists the files of the
+# other servers and explains every key.
+#
+# Goes into config/paper-global.yml.
 global:
   region-format:
     linear:
       flush-frequency: 10
       flush-max-threads: 1
-      compression-workers: 0
-      long-distance-matching: 0
-      log-flush-batches: false
-      # V1 (single blob), V2/V3 (bucketed DivineMC-compatible). Writers only;
-      # readers accept all versions regardless. Default V1.
-      implementation: V1
-      # Bucket grid for V2/V3 writes: 1, 2, 4, 8, 16 or 32. Default 8.
-      grid-size: 8
+      save-off-max-duration: 120
+      durable-player-data: true
+      coupled-save:
+        enabled: true
+        interval: 20
+# Goes into config/paper-world-defaults.yml.
 world-defaults:
   region-format:
-    # ANVIL, LINEAR or B_LINEAR (buffered). New files only; reads probe all.
+    # LINEAR or ANVIL. The .mca files of a LINEAR world are converted at startup.
     format: LINEAR
     linear:
       compression-level: 6
       crash-on-broken-symlink: true
+# Goes into the paper-world.yml of a world that stays on .mca.
 per-world-example:
   region-format:
     format: ANVIL

@@ -4,14 +4,20 @@ This page covers how Linear stores chunks, when bytes reach disk, and how the sh
 
 ## Overview
 
-Each server has a small adapter that delegates to one shared storage core, written in Kotlin (`core/`). The core owns the format and all policy. Adapters hold no storage logic, and the core never calls into server code: Minecraft is not on its classpath, so such a call would not compile. What the core needs from a server (opening an `.mca` file, listing chunk writes in flight, the worlds and their folders) it gets through small interfaces that the adapter implements.
-<!-- TODO(E3): describe adapter/ and its jar here once the Horizon leg uses it. -->
+LinearMC has three parts:
+
+- **The core** (`core/`, Kotlin) owns the format and all policy. It never calls server code: Minecraft is not on its classpath, so such a call would not compile. What it needs from a server (opening an `.mca` file, listing chunk writes in flight, the worlds and their folders) it gets through small interfaces.
+- **The adapter** (`adapter/`, Kotlin) implements those interfaces with the classes of the server: the region file that the server keeps in its cache, `save-all`, player files, the startup conversion, the settings file of the plugin, the commands and the events. It is compiled once, against the oldest supported server (26.1.2). What only Folia and CanvasMC have, it finds at run time.
+- **The legs** are the lines inside server classes that call the adapter: patches in the Folia fork, an overlay in the CanvasMC fork, mixins in the Horizon plugin. They are Java and hold no rules.
+
+Core and adapter ship as one jar, with a copy of the Kotlin library under another package name, so that no plugin sees our copy. All three legs use that same jar.
 
 ```mermaid
 flowchart LR
-  Leg["server leg: thin adapter"] --> Region["core / region: open, read, write, find files"]
-  Leg --> Save["core / save: save-all, player files"]
-  Leg --> Command["core / command: /linear, /linearstats"]
+  Leg["server leg: patch, overlay or mixin"] --> Adapter["adapter: region files, saves, commands"]
+  Adapter --> Region["core / region: open, read, write, find files"]
+  Adapter --> Save["core / save: save-all, player files"]
+  Adapter --> Command["core / command: /linear, /linearstats"]
   Command --> Convert["core / convert: .mca and .linear"]
   Region --> Layout["core / layout: read 5 layouts, write V3"]
   Convert --> Layout
@@ -71,15 +77,15 @@ There is one coordinator per storage folder. The whole server shares the threads
 - When the set goes over 512, the oldest files are saved early in the background without blocking the game thread.
 - Background drains never block the caller, which carries on as soon as the work is handed off.
 - Forced saves and shutdown flush everything regardless of age and wait for all of it to finish, including flushes that another thread started earlier (a background save whose rename is still pending) in the same folder: a forced flush joins them before it returns, so after a forced save every earlier edit is renamed into place and its folder synced. The stop loses nothing as long as the flushes finish inside the shutdown settle window (about 30 seconds). At unsafe compression levels they may not finish in time; see `limitations.md`.
-- `save-all flush` sits on top of that barrier. A leg opens a ticket, registers one task per unit of work (a region section on the forks, the one synchronous save on Paper), and seals it after the last one is scheduled, so it cannot complete early. When every task is done, the ticket (on its own thread, never a region thread) first waits for every chunk I/O task still in flight (the leg's fence host, the same Moonrise task map the coupled save reads), then for staged coupled player saves, then runs the forced coordinator barrier and replaces `<world>/linear-checkpoint/save-all.done` atomically. A wait budget bounds the first two steps (60 s on the forks, 20 s on Horizon on Paper, whose main thread waits). The forced barrier joins every flush already running. The save-off lease and the player file replace live in the core too; the legs only hook `setAutoSave`, `PlayerDataStorage.save`, and the stats and advancements writers.
-- Coupled save order (behind `coupled-save.enabled`) sits on the same forced barrier. A leg opens a capture in a region's tick, saves every chunk holder the region owns, and saves the region's players inside it: `PlayerDataStorage.save` and the stats/advancements writers stage their bytes in an in-memory overlay instead of writing. Closing the capture lists every chunk I/O task in flight (Moonrise's task map, `MoonriseRegionFileIO.linear$snapshotInFlight` on the forks, read reflectively on Horizon) and hands it to the `linear-coupled-save` thread, which polls those fences without blocking (a task is done once it left the map after a successful write; a failed write stays FAILED even after the chunk system replaced its task), runs the forced storage flush, and then writes the staged files atomically (each temp forced, one folder fsync per folder per batch). A player leaving a region (cross-region teleport, portal, respawn) runs a departure capture on the source region thread first. A capture whose files were all superseded completes without another barrier. A failed barrier re-lists the fences and retries with backoff; staged files are keyed by path, so a newer capture or a direct write supersedes an older one, and the player load paths read the overlay first. Region threads never wait on that I/O. The legs keep only the adapter (`LinearCoupledSave` on Folia/Canvas, `HorizonCoupledSave`) and the hooks: the periodic player save site, `PlayerList.remove`, `CraftPlayer.saveData`, `ServerPlayer.preChangeDimension` and respawn (departure), `save-all`, the player file read and write paths, and the stop path.
+- `save-all flush` sits on top of that barrier. The adapter opens a ticket and registers one task per unit of work: a region section on Folia and CanvasMC, the one save on Paper. When every task is done, the ticket waits for every chunk write still in flight and for player files that are held back, forces every folder, and replaces `<world>/linear-checkpoint/save-all.done` atomically. On Folia and CanvasMC it does that on a thread of its own and waits for the first two steps for up to 60 s. On Paper the main thread waits, up to 20 s.
+- Coupled save order (behind `coupled-save.enabled`) sits on the same barrier. A capture runs in the tick of a region: it saves every chunk of the region, and then its players, whose files stay in memory. The `linear-coupled-save` thread waits until the server has written the chunks that were in flight at that moment, forces the storages, and only then writes the player files. If a step fails, it tries again with growing pauses. A newer save of the same player replaces the one in memory, and a player who joins gets the save in memory before the file. A region thread never waits for this. Quitting, `Player#saveData`, `save-all`, leaving a region and the stop use captures too.
 - Background work runs on the shared threads, so a slow save never stalls the game thread. A core heartbeat (`linear-pulse`, every second, on all legs) submits folders with regions older than `flush-frequency`, so a region file reaches disk at most `flush-frequency` + 1 second (plus the write time) after its first unsaved chunk write, whether or not saves or chunk unloads happen. The crash window for an edit is longer: the server hands a chunk to the region file only at its chunk autosave (`auto-save-interval`), unload or a save; see `limitations.md`.
 - Each flush writes `<name>.tmp`, forces it, renames it over the region with an atomic move, then syncs the folder so the rename itself survives a host crash. A filesystem that refuses a folder sync logs one WARN and the flush still succeeds.
 - Unloading a world flushes whatever is still dirty in its folders and drops the coordinator registration, so unloaded worlds do not leak coordinators.
 
 ## Coupled save and unloads
 
-A chunk unloaded shortly before a coupled-save capture is covered by the capture's fence list: on both forks Moonrise `NewChunkHolder.unloadStage2` calls `saveChunk(chunk, true, ...)`, which registers its chunk I/O task with `MoonriseRegionFileIO.scheduleSave` synchronously on the region thread, before serialization finishes.
+A chunk unloaded shortly before a coupled-save capture is covered by the capture, because it waits for every chunk write in flight: on Folia and CanvasMC Moonrise `NewChunkHolder.unloadStage2` calls `saveChunk(chunk, true, ...)`, which registers its chunk I/O task with `MoonriseRegionFileIO.scheduleSave` synchronously on the region thread, before serialization finishes.
 
 ### Threads
 
@@ -104,18 +110,32 @@ A forced save must not run on a `linear-flush` or `linear-barrier` thread, becau
 - The first time a folder is used, the core repairs what a crash left: unfinished `.tmp` files of Linear regions are deleted, and a `.b_linear.swp` without its `.b_linear` becomes a `.linear` file.
 - A `.b_linear` region becomes a `.linear` file at its first save. The new file is synced, read back and compared; only then are the old files deleted. If a crash leaves both, `.linear` is the one in use, and the next start deletes the old one only when the new file has every chunk of it.
 - A region that is closing and is opened again waits for the close to end. If its save failed, the open returns the region that is still in memory.
-<!-- TODO(E3, E4, E5): the region cache, the miss cache and the upgrade scans belong to the legs; describe them when the legs use the core. -->
+- The server keeps its own cache of open regions. While anything still uses a region, there is exactly one copy of it in memory: when the server drops it from its cache it is saved but not closed, and opening it again finds the same copy. A thread that still holds it can go on writing.
+- A new region gets a small empty file as soon as it opens, so a lookup never takes it for missing.
+- The name of a region file is looked up again right before the server checks that it exists, because a running conversion may have moved it. If a region was converted to `.mca` while it was open, from then on only the server writes to that file.
+- `--forceUpgrade` and `--recreateRegionFiles` see each region once, in the format it has.
 
 ## Server legs
 
-<!-- TODO(E3, E4, E5): this section still describes the Java legs. Rewrite it when they call the adapter. -->
+<!-- TODO(E5): the CanvasMC overlay has only the settings, the commands and the startup conversion so far. -->
 
-The server legs under `versions/servers` are thin patches over the game. They adapt the chunk I/O seams, configuration, commands and conversion triggers, and delegate to the core.
+Each leg calls the adapter at the same points of the server:
 
-- All call sites share a single mapping from world configuration to storage format, so when formats disagree there is one place to look.
-- The game keeps its per-write flush behaviour for the old format. Only Linear hands durability to the coordinator.
-- Hunks that are byte-identical across servers live once under `versions/servers/26.3/common`. It is currently empty because the old flush-unlock hunk was folded into Folia `minecraft-0009`. Hunks that are nearly identical but differ in mappings stay per server as thin adapters.
-- Dependencies always point inward: legs call the core, never the reverse, which keeps ports and rebases small.
+| Point | What the adapter does |
+| --- | --- |
+| Region lookup, open and eviction | Finds the file in any format, opens it, and saves what leaves the cache outside the lock of the server |
+| Chunk write | Takes the chunk as it is, before the server compresses it for `.mca`. An `.mca` region keeps the code of the server |
+| Flush and close of a storage | Puts every region of the folder on disk |
+| Player save and load | Holds files back during a capture, replaces them with one rename, and reads what is not written yet |
+| `save-all`, `save-off`, periodic save | Barrier, time limit and captures |
+| Before plugins load | Converts leftover `.mca` files of Linear worlds |
+| Start and end of the stop | Holds player files until the last chunks are on disk |
+
+- Every leg uses the same adapter, so a rule changes in one place. `MIXIN-CONTRACT.md` lists the exact methods for the Horizon plugin.
+- An `.mca` region uses the unchanged code of the server.
+- Only the settings differ per leg; `configuration.md` lists the files.
+- Dependencies always point inward: the legs call the adapter and the adapter calls the core, never the reverse.
+- What tends to break on a new server version: the region cache (`RegionFileStorage`), the chunk write of Moonrise, `save-all`, the stop sequence, and the region classes that the adapter finds at run time.
 
 ## Concurrency rules
 

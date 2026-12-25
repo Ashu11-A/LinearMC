@@ -35,7 +35,7 @@ step with the chunks around them.
 ## At a glance
 
 * Region files become compact `.linear` files. Gameplay does not change.
-* Existing `.mca` files keep loading next to the new `.linear` files.
+* Existing `.mca` files of a Linear world are converted at startup. Older Linear files are read as they are.
 * Any world can go back to the normal format, and once it has, you can swap in the stock server jar.
 * `/linearstats` or `/linear stats` shows live compression figures in game.
 * A player file is written only after the chunks of the player's region reach the disk, so a crash cannot delete an item the player just put in a chest.
@@ -55,14 +55,15 @@ You don't need to compile anything. Every server type has a ready-to-run jar on 
 
 1. Install **Java 25** and check it with `java -version`.
 2. Download the jar for your server type (see Compatibility).
-3. Start the server with the Linear flag. The flag takes priority over the config files, so regions are written as Linear from the first boot and you don't have to boot, stop and edit configs first. On a brand-new server, accept the EULA, then start it again:
+3. If you already have worlds, stop the server and back up the whole server folder. Coming from an older LinearMC, read `docs/upgrade-kotlin.md`.
+4. Start the server with the Linear flag. The flag takes priority over the config files, so regions are written as Linear from the first boot and you don't have to boot, stop and edit configs first. On a brand-new server, accept the EULA, then start it again:
 
    ```bash
    java -Dlinearmc.format=LINEAR -jar <your-downloaded-jar> --nogui
    ```
 
-4. After a save, new `.linear` files appear in the world folder.
-5. Run `/linearstats` or `/linear stats` in game to see compression figures.
+5. After a save, new `.linear` files appear in the world folder.
+6. Run `/linearstats` or `/linear stats` in game to see compression figures.
 
 To build from source, see the single build command in `CONTRIBUTING.md`.
 
@@ -72,7 +73,7 @@ To build from source, see the single build command in `CONTRIBUTING.md`.
 | --- | --- |
 | `/linearstats [filter]` | Live compression figures for every tracked folder, optionally filtered |
 | `/linear stats [world]` | Same figures, optionally limited to one world |
-| `/linear convert <world> [--to-linear\|--to-mca\|--to-blinear] [--level 1..22] [--threads N] [--execute\|--dry-run]` | Queues a world conversion job; dry-run is the default, `--execute` really converts. Explicit any-to-any form: `--from mca\|v1\|v2\|v3\|blinear\|pumpkin\|linear\|auto --to ... [--grid 1\|2\|4\|8\|16\|32]` (`b_linear` also accepted; `--to linear` means V1) |
+| `/linear convert <world> --to-linear\|--to-mca [--from <layout>] [--level 1..22] [--threads N] [--execute\|--dry-run]` | Queues a world conversion job; dry-run is the default, `--execute` really converts |
 | `/linear queue list\|status\|pause\|resume\|cancel\|clear` | Manages background conversion jobs by id |
 | `/linear help` | Prints an in-game summary of the above |
 
@@ -80,34 +81,35 @@ Operators have every permission by default. Everyone else needs the exact node; 
 
 ## Startup parameters
 
-There are four JVM flags. Put them on the `java` command line before `-jar`. A valid flag overrides the matching config value. If a flag is misspelled, blank or missing, the config file decides, and if the config has no value either, the shipped default applies. Changes take effect after a restart.
+There are two JVM flags. Put them on the `java` command line before `-jar`. A valid flag overrides the matching config value. If a flag is misspelled, blank or missing, the config file decides. Changes take effect after a restart.
 
 | Parameter | Values | Effect |
 | --- | --- | --- |
-| `-Dlinearmc.format` | `LINEAR`, `B_LINEAR` or `ANVIL` (any case) | Format for newly written regions. |
-| `-Dlinearmc.compression-level` | `1`–`22` | Compression for newly written regions, overriding the config default of `6`. Levels `12` and above are unsafe. |
-| `-Dlinearmc.implementation` | `V1`, `V2` or `V3` (any case) | Writer used inside newly written `.linear` files (see Versions). Unknown values log a warning and write `V1`. Does not affect `.b_linear` files. |
-| `-Dlinearmc.grid-size` | `1`, `2`, `4`, `8`, `16` or `32` | Bucket grid for `V2`/`V3` writes, overriding the config default of `8`. Ignored by `V1`. |
+| `-Dlinearmc.format` | `LINEAR` or `ANVIL` (any case) | Format of every world. |
+| `-Dlinearmc.compression-level` | `1`–`22` | Compression of Linear files, overriding the config default of `6`. Levels `12` and above are unsafe. |
 
-Examples:
+Example:
 
 ```bash
-java -Xmx4G -Dlinearmc.format=LINEAR -jar linearmc-folia-26.3-<version>.jar --nogui
-java -Xmx4G -Dlinearmc.format=LINEAR -Dlinearmc.implementation=V2 -Dlinearmc.grid-size=8 -jar linearmc-folia-26.3-<version>.jar --nogui
-java -Xmx4G -Dlinearmc.format=B_LINEAR -jar linearmc-folia-26.3-<version>.jar --nogui
+java -Xmx4G -Dlinearmc.format=LINEAR -jar <your-downloaded-jar> --nogui
 ```
 
 ## Settings
 
-The `region-format` section of `paper-world-defaults.yml` holds every setting, and each world can override it.
+On the Folia fork, the `region-format` section of `paper-world-defaults.yml` holds the settings of the worlds, and each world can override them:
 
 ```yaml
 region-format:
   format: LINEAR
   linear:
     compression-level: 6
-    implementation: V1
-    grid-size: 8
+```
+
+The same section of `paper-global.yml` holds the settings of the whole server, for example:
+
+```yaml
+region-format:
+  linear:
     save-off-max-duration: 120
     durable-player-data: true
     coupled-save:
@@ -115,11 +117,11 @@ region-format:
       interval: 20
 ```
 
-`format` takes `LINEAR` for compact files, `B_LINEAR` for the buffered tier, or `ANVIL` for normal files. The match is exact, so a misspelled value logs a warning and that world runs on Anvil. The setting only affects new files.
+`format` takes `LINEAR` for compact files or `ANVIL` for normal files. The match is exact, so a misspelled value logs a warning and that world runs on Anvil. An existing Linear file stays Linear in an Anvil world until you convert it.
 
-`compression-level` accepts 1 to 22. Keep it at 6 unless you accept the risk, and never go to 12 or higher. `implementation` picks the writer for new `.linear` files (`V1`, `V2` or `V3`, see Versions), and `grid-size` sets the `V2`/`V3` bucket grid. The `-Dlinearmc.*` flags set these four without editing any file (see Startup parameters).
+`compression-level` accepts 1 to 22. Keep it at 6 unless you accept the risk, and never go to 12 or higher.
 
-The last three keys control crash safety (see the next section). `save-off-max-duration` turns saving back on, with a warning to operators, when a `save-off` has lasted that many seconds; `0` disables the limit. On the forks these keys live in the server's global config (`paper-global.yml` on Folia, `canvas-server.yml` on CanvasMC), and on Horizon in `plugins/LinearMC/config.yml`. `docs/configuration.md` lists the exact paths.
+The settings of the whole server control crash safety (see the next section). `save-off-max-duration` turns saving back on, with a warning to operators, when a `save-off` has lasted that many seconds; `0` disables the limit. CanvasMC and the Horizon plugin have their own files; `docs/configuration.md` lists them with the exact paths and every other key.
 
 ## Crash safety
 
@@ -132,31 +134,17 @@ A vanilla server saves the world and the players on separate timers. If it dies 
 
 The ordering holds within a region. It is not a transaction across regions, and `docs/limitations.md` lists the cases it does not cover.
 
-## Versions
+## Layouts
 
-There are three writers and two compatibility cases. Readers accept every version, so worlds can mix them and you can convert later with `/linear convert`.
-
-* **V1** (default) writes one compressed blob per region (`.linear`). It is the reference format; use it unless you have a reason not to.
-* **V2** is a bucketed writer. It splits the 32×32 region into a grid of buckets (8×8 by default), each compressed separately with its own integrity hash, so small edits rewrite less data. It keeps the `.linear` extension and is compatible with DivineMC in both directions. A file stays V2 until it is rewritten; if you set the implementation back, the next flush writes it as V1.
-* **B_LINEAR** is the buffered tier: a `.b_linear` master with a `.b_linear.swp` swap file beside it. Single-chunk writes go to the swap straight away and the master is rebuilt at flush, so after a crash there is a second copy of recent edits. In steady state only the master is on disk. It suits write-heavy worlds where you want that extra crash window. Never move, copy or delete a master without its swap file.
-* **V3** (advanced) is DivineMC's wire-4 bucketed variant, selected and sized exactly like V2. Most operators never need it.
-* **Pumpkin** (compatibility): files from the Pumpkin server share V1's magic and `.linear` extension and are detected automatically on open. LinearMC never rewrites them on its own; convert them explicitly if you want to.
-
-Choose with Java flags (a flag beats the config, and the config beats the default):
-
-```bash
-java -Dlinearmc.format=LINEAR -Dlinearmc.implementation=V1 -jar <jar> --nogui
-java -Dlinearmc.format=LINEAR -Dlinearmc.implementation=V2 -Dlinearmc.grid-size=8 -jar <jar> --nogui
-java -Dlinearmc.format=B_LINEAR -jar <jar> --nogui
-```
+LinearMC writes one layout, V3: a region is split into groups of 16 chunks, each compressed on its own with a checksum, so a small edit compresses little again. It reads V1, V2, V3, the files of the Pumpkin server, the older `.b_linear` files and `.mca`. An older Linear file is rewritten as V3 the first time one of its chunks changes. There is nothing to choose; `docs/concepts.md` explains the layouts.
 
 ## Reverting
 
 You are never locked in, and the conversion commands handle reverting without any script:
 
-1. **Stop writing Linear.** Set the world's format back to `ANVIL` (on Horizon, `region-format.format: ANVIL` in `plugins/LinearMC/config.yml`), or start with `-Dlinearmc.format=ANVIL`. Existing `.linear` files still load through the multi-format reader; new writes go to `.mca`.
-2. **Convert the files back.** Run `/linear convert <world> --to-mca --execute` in game. Each file is converted and validated before it replaces the original. Without `--execute`, the command only reports what it would do. Convert one world at a time, then run a save cycle and restart to confirm.
-3. **Leave completely.** Once every world is back on `.mca`, swap in the stock server jar.
+1. **Stop writing Linear.** Set the world's format back to `ANVIL` (on Horizon, `region-format.format: ANVIL` in `plugins/LinearMC/config.yml`), or start with `-Dlinearmc.format=ANVIL`. New regions go to `.mca`. Existing `.linear` files still load, and stay `.linear` until you convert them.
+2. **Convert the files back.** Run `/linear convert <world> --to-mca --execute` in game. Each file is converted and validated before it replaces the original. Without `--execute`, the command only reports what it would do. A region in use is skipped: restart and run it again.
+3. **Leave completely.** Once every world is back on `.mca` and the report shows nothing as SKIPPED or FAILED, swap in the stock server jar.
 
 Back up every world before you start, and keep the backup until players confirm the world is intact.
 
@@ -180,7 +168,7 @@ Back up every world before you start, and keep the backup until players confirm 
 * [Kaiiju](https://github.com/KaiijuMC/Kaiiju): the dual-format architecture.
 * [paper-zstd](https://github.com/UltraVanilla/paper-zstd): the codec constraints.
 * Spottedleaf's [SectorTool](https://github.com/PaperMC/SectorTool): a spec reference, and the GC rules for hot-path buffers that came out of its review.
-* [DivineMC](https://github.com/BX-Team/DivineMC): the V2/V3 bucketed layout (wire bytes 3 and 4) and the per-version codec structure. LinearMC is wire-compatible with it in both directions.
+* [DivineMC](https://github.com/BX-Team/DivineMC): the V2/V3 bucketed layout (wire bytes 3 and 4) and the per-version codec structure. LinearMC reads both and writes V3.
 * [Pumpkin](https://github.com/Pumpkin-MC/Pumpkin) (a Rust server): the Pumpkin bucketed layout (wire byte 2, dense buckets), used as the structural reference for detection and conversion.
 * LinearPurpur: the practice of a hot per-chunk zstd level on the write path next to the tick.
 * [Paper](https://github.com/PaperMC/Paper) / [Folia](https://github.com/PaperMC/Folia)

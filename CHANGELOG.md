@@ -5,10 +5,78 @@ exactly as they were, with no aliases and no moves. From v1.1.4 on, releases use
 the `vX.Y.Z-release.N` form, starting with `v1.1.4-release.1`. Each release
 attaches one jar per matrix leg, named
 `linearmc-<server>-<mcversion>-<project>+build.<N>.jar`
-(e.g. `linearmc-folia-26.3-1.3.0+build.8.jar`). The Horizon plugin ships
+(e.g. `linearmc-folia-26.3-2.0.0+build.30.jar`). The Horizon plugin ships
 one universal jar for Paper/Folia/CanvasMC 26.1-26.3 as
 `linearmc-horizon-26.1-26.3-<project>+build.<N>.jar`, built against the
 oldest bundle with `api-version: 26.1`.
+
+## v2.0.0-release.1
+
+<!-- Draft. TODO: set the date when the tag is made. TODO(E5): the CanvasMC fork does not use the adapter for storage and saving yet; every point about "every leg" needs it. -->
+
+LinearMC is rewritten in Kotlin. One core and one adapter serve the three
+legs, which keep only short calls inside the server classes. Worlds and
+configuration files work as they are. `docs/upgrade-kotlin.md` says what is
+rewritten, how to make a backup first and how to go back.
+
+### Matrix
+- Folia fork 26.3: `ver/26.3.x` at `4e39ccda`, build #30. Unchanged.
+- CanvasMC 26.3: build #1060 (`7b8da22c`). Unchanged.
+- Horizon 1.0.0: unchanged (stable #90, Paper/Folia/CanvasMC 26.1-26.3).
+
+### Changed
+- `.linear` files are always written as V3 with a grid of 8. V1, V2, V3,
+  Pumpkin, B_LINEAR and `.mca` files are read. An older Linear file is
+  rewritten as V3 the first time one of its chunks changes, and never by
+  reading it.
+- A save compresses only the groups of 16 chunks that changed, and opening a
+  region unpacks only the group that is read. The whole file is still written
+  each time, so a crash leaves the old file or the new one.
+- The Horizon plugin takes a chunk before the server compresses it for `.mca`.
+  It used to unpack that and compress it again.
+- Open regions are kept in the Java heap instead of memory outside it. Check
+  `-Xmx`.
+- During `stop`, player files wait for the last chunks while
+  `coupled-save.enabled` is on. They were written before.
+- `save-all flush` keeps players behind their chunks also when
+  `coupled-save.enabled` is off.
+- `/linearstats` has a new, shorter panel.
+- Without `--level`, `/linear convert` uses the level of the world.
+- Horizon: an empty `format:` under `worlds:` means ANVIL with a warning, as
+  everywhere else. It used to mean the format of the server.
+
+### Removed
+- Writing V1, V2, Pumpkin and B_LINEAR. `format: B_LINEAR` loads with a
+  warning and means LINEAR.
+- `/linear convert --to v1|v2|v3|blinear|pumpkin`, `--to-blinear` and
+  `--grid` are refused with a message that names `--to linear`.
+- `linear.implementation`, `linear.grid-size`, `linear.compression-workers`,
+  `linear.long-distance-matching`, `-Dlinearmc.implementation` and
+  `-Dlinearmc.grid-size` do nothing. One log line names the ones it found.
+
+### Fixed
+- A conversion never deletes a readable region file unless another file has
+  the same chunks. It used to compare only the number of chunks.
+- While anything uses a region, there is one copy of it in memory. A region
+  dropped from the cache and opened again could be read from the old file, and
+  a chunk write that met the closed region was lost.
+  <!-- TODO(stoploss-smoke.sh, eviction-smoke.sh and newregion-smoke.sh with a cache of 4, on every host) -->
+- A `.b_linear.swp` without its `.b_linear` is found and becomes a `.linear`
+  file.
+- When a chunk is in a `.b_linear` and in its `.swp`, the newer one is used. A
+  damaged copy in the `.swp` is replaced by the one in the `.b_linear`.
+
+### For plugin authors
+- `getTotals()` of the flush events returns `LinearStats.FolderSnapshot`
+  instead of a type of the old core.
+- In `LinearStats`, the numbers of reads and writes and the averages are
+  always 0.
+
+### Dependencies
+- The Horizon plugin jar has `at.yawk.lz4:lz4-java` 1.10.1 instead of
+  `org.lz4:lz4-java` 1.8.0 (CVE-2025-12183, CVE-2025-66566). The forks use the
+  LZ4 of Minecraft, as before.
+- New: the Kotlin library 2.5.0, inside our jar under another package name.
 
 ## Unreleased
 

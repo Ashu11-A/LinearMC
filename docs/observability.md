@@ -44,7 +44,7 @@ world L6 reg d3/512 f0 p99 25.0ms 78% 4.2s W4.2s hit 950/1000
 | `cN` | Files that could not be read and were copied or moved to `linear-conflicts/`. Shown only above 0 |
 | `oN` | Chunks refused because they are over 500 MiB. Shown only above 0 |
 
-<!-- TODO(E3, E4, E5): hit, miss and oversized are counted by the leg; confirm that each one reports them. -->
+<!-- TODO(E5, server-smoke.sh on the Canvas fork): the Horizon hooks and the Folia patch count hits and misses; the storage overlay of Canvas is not written yet. -->
 
 The TOTALS line sums `files` (region files written), `fail`, the space saved, the number of folders, `cache-hits` and `cache-misses`. It also shows `oversized`, `quarantined`, `conflicts` and `coupled-withheld` when they are above 0.
 
@@ -84,13 +84,12 @@ A boot with no "[region-format]" line at all is healthy: the file values were va
 | "Failed to flush linear region file for folder `<dir>`, will retry on next save" | A flush failed; the changes stay in memory and are tried again in the background | Check disk space, inodes, and directory permissions; if it repeats every save, stop and roll back |
 | "`<file>` cannot be read (`<reason>`). Its bytes were copied to `<copy>`" | A region file is damaged. The original stays in place | Restore that region from a backup, or keep the copy for repair |
 | "`<file>` is empty (0 bytes) and was renamed to `<name>`. Its chunks will generate again unless you restore a backup." | A region file had no data, usually after a crash | Restore that region from a backup before players visit it |
-| "Cannot save `<region>`, which left the cache. It is kept in memory to try again." | A region could not be saved when the server closed it | Fix the disk before you stop the server; its changes are only in memory |
+| "Cannot save `<region>`, which left the cache. It stays in memory to try again." | A region could not be saved when the server dropped it from its cache | Fix the disk before you stop the server; its changes are only in memory |
 | "`<folder>` has `<n>` regions in an old layout. Each one is rewritten as V3 the first time it changes." | Normal after an upgrade | Nothing; see `upgrade-kotlin.md` |
 | "`<old>` or its .swp is damaged. Both stay beside `<new>`, which replaces them. Damaged chunks cannot be read until you delete the old files." | A damaged B_LINEAR region became a `.linear` file | Restore the damaged chunks from a backup, or delete the old files to let those chunks generate again |
 | "`<old>` differs from `<new>`, which is the file in use. Delete the old file when you do not need it." | A `.b_linear` file is beside a `.linear` file with other chunks | Compare the two, then move the old one away |
 | "Linear region file `<path>` is a broken symbolic link, crashing to prevent data loss" | A Linear path is a dangling symlink; the server halted rather than treat the region as missing | Restore or repoint the symlink, then boot |
-| "Linear region files cannot be recalculated, regenerating chunk `<pos>`" | A chunk header inside a Linear file did not match; that chunk was regenerated | Note the coordinates; restore that region file from backup if the chunk matters |
-| "Attempting to read chunk data at `<pos>` but got chunk data for `<other>` instead! Linear region files cannot be recalculated, regenerating chunk `<pos>`" | Chunk and header disagree; the chunk was regenerated | Same as above; repeated storms mean restore from backup |
+| "Attempting to read chunk data at `<pos>` but got chunk data for `<other>` instead! Attempting regionfile recalculation for regionfile `<file>`", then "Can't recalculate regionfile header for regionfile `<file>`" | Lines of the server itself: the chunk stored at that place belongs to another place. A Linear file has no header to rebuild | Note the coordinates and restore that region file from a backup |
 
 ## Troubleshooting
 
@@ -99,4 +98,4 @@ A boot with no "[region-format]" line at all is healthy: the file values were va
 - **Rows never update.** Flushes are age-gated, so a changed file waits for `flush-frequency`. Check the time since the last save before assuming something is stuck.
 - **Permission denied.** The sender gets "You do not have permission to use linearstats." Grant "linear.command.linearstats" for `/linearstats`, "linear.command.linear" for the `/linear` family, or operator status.
 - **The fail counter keeps climbing.** Check disk space, inodes and write permission on that world folder. If every save fails, stop the server and roll back instead of letting the dirty queue grow.
-- **A chunk was regenerated.** Find the "regenerating chunk" line, note the coordinates, and restore that region file from backup if the chunk matters.
+- **A chunk was regenerated.** Search the log for its region file. A line of the table above says why the file could not be read and where its bytes were copied. Restore that region file from a backup if the chunk matters.

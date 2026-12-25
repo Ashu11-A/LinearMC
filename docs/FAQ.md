@@ -24,7 +24,7 @@ It is crash-safe, not crash-proof. Normal saves and clean stops protect your dat
 
 ## What happens if the server crashes?
 
-You can lose the most recent edits: up to `flush-frequency` plus one second, which is about 11 seconds with the default settings. A clean shutdown loses nothing, because it waits for every pending save to finish.
+You can lose the most recent edits. How many depends on when the server last saved the chunk; `limitations.md` explains the two waiting times. A clean shutdown loses nothing, because it waits for every pending save to finish.
 
 ## Can I go back to the old format?
 
@@ -48,7 +48,7 @@ An older version could pause the game while big files were rewritten. Saving now
 
 ## Does it change gameplay or plugins?
 
-No. Gameplay and the plugin API are unchanged. You can run some worlds in the new format and others in the old format on the same server, and that setup is fully supported.
+No. Gameplay and the plugin API of the server are unchanged. You can run some worlds in the new format and others in the old format on the same server, and that setup is fully supported.
 
 ## Does it work for Bedrock players through Geyser?
 
