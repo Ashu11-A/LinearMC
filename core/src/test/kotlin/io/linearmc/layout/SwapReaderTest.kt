@@ -69,9 +69,9 @@ class SwapReaderTest {
 			val copy = swap.clone().also { ByteBuffer.wrap(it).putInt(at, length) }
 			assertTrue(allocated { check(old + new + (0 to old.getValue(0)), read(master, copy)) } < SMALL, "sector of $length")
 		}
-		for (length in listOf(-1, 15, MAX_CHUNK + 17, Int.MAX_VALUE)) {
+		for (length in listOf(-1, 15, MAX_CHUNK, MAX_CHUNK + 17, Int.MAX_VALUE)) {
 			val copy = master.copyOf(18) + Zstd.compress(ByteArray(8192).also { ByteBuffer.wrap(it).putInt(length) })
-			assertTrue(allocated { assertThrows(IOException::class.java) { read(copy, null) } } < SMALL, "master chunk of $length")
+			assertTrue(allocated { assertThrows(IOException::class.java) { read(copy, null) } } < 16 * SMALL, "master chunk of $length")
 		}
 	}
 

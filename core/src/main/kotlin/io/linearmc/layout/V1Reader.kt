@@ -43,9 +43,7 @@ internal object V1Reader {
 					total += size
 					if (size !in 0..MAX_CHUNK || total > MAX_FILE) throw IOException("V1: invalid size $size of chunk $i")
 					if (size == 0) continue
-					val raw = worker.room(size)
-					input.readFully(raw, 0, size)
-					image.chunks[i] = worker.pack(raw, 0, size)
+					image.chunks[i] = worker.pack(worker.fill(input, size), 0, size)
 				}
 			}
 			if (input.read() != -1) throw IOException("V1: trailing bytes")

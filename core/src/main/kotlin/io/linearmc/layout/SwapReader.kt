@@ -108,7 +108,7 @@ internal object SwapReader {
 						val length = input.readInt()
 						if (length == 0) continue
 						if (length !in ENVELOPE..MAX_CHUNK + ENVELOPE) throw IOException("invalid length $length of chunk $i")
-						input.readFully(worker.room(length), 0, length)
+						worker.fill(input, length)
 						// A master at rest always has the default seed; only one left by a crash can have the seed of its swap.
 						if (!store(copy, i, worker, length, SEED) && !store(copy, i, worker, length, seed)) throw IOException("hash mismatch in chunk $i")
 					}

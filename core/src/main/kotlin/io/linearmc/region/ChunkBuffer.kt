@@ -74,6 +74,7 @@ class ChunkBuffer private constructor() : ByteArrayOutputStream(START) {
 		internal fun pack(data: ByteBuffer): Packed {
 			val buffer = BUFFERS.get()
 			if (data.hasArray()) return buffer.pack(data.array(), data.arrayOffset() + data.position(), data.remaining())
+			if (data.remaining() > MAX_CHUNK) throw IOException("Chunk has ${data.remaining()} bytes, the limit is $MAX_CHUNK")
 			val copy = ByteArray(data.remaining())
 			data.duplicate().get(copy)
 			return buffer.pack(copy, 0, copy.size)

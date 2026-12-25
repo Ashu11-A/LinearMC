@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
@@ -189,6 +190,25 @@ class LayoutTest {
 			val used = allocated { assertTrue("invalid size" in assertThrows(IOException::class.java) { LayoutReader.parse(copy, -1, 0) }.message!!) }
 			assertTrue(used < SMALL, "V1 size $length: $used bytes")
 		}
+	}
+
+	// A size within the limits can still be false. It must not cost the memory it claims.
+	@Test
+	fun falseSizeTakesNoMemory() {
+		val file = Golden.bytes("v1/r.-1.0.linear")
+		val raw = Zstd.decompress(file.copyOfRange(32, file.size - 8), 1 shl 20).also { ByteBuffer.wrap(it).putInt(0, MAX_CHUNK) }
+		val frame = Zstd.compress(raw)
+		val copy = file.copyOf(32) + frame + file.copyOfRange(file.size - 8, file.size)
+		ByteBuffer.wrap(copy).putInt(20, frame.size)
+		assertTrue(allocated { assertThrows(IOException::class.java) { LayoutReader.parse(copy, -1, 0) } } < 16 * SMALL, "V1")
+		for (size in listOf(900 shl 20, 1 shl 30)) {
+			// magic, a window of 512 KiB, a size of 4 bytes, and data that is no block
+			val bad = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN).putInt(0xFD2FB528.toInt()).put(0x80.toByte()).put(0x48).putInt(size).put(0x19).array()
+			assertEquals(size.toLong(), Zstd.getFrameContentSize(bad))
+			assertTrue(allocated { assertThrows(IOException::class.java) { BucketCodec.decode(bad, BucketLayout.V3, 32) } } < 16 * SMALL, "frame of $size")
+		}
+		val zeros = Zstd.compress(ByteArray(64 shl 20)) // real data that is far smaller when packed
+		assertEquals(64 shl 20, ZstdWorker.use { it.inflate(zeros) })
 	}
 
 	private fun refuse(what: String, path: String, file: ByteArray) {
