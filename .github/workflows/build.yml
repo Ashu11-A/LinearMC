@@ -445,7 +445,8 @@ jobs:
         working-directory: supplement/versions/plugins/horizon/${{ matrix.version }}
         run: |
           # Proven in-session (see docs/refactor/05-horizon/TEST-REPORT.md):
-          # userdev build with pinned dev bundle; outputs the mixin jar +
+          # userdev build with pinned dev bundle; first builds the jar of
+          # adapter/ (settings.gradle.kts includes it); outputs the mixin jar +
           # the Paper-half -plugin jar. Boot smokes stay manual (runServer
           # is interactive); the beta ships both jars.
           # Hermetic userdev setup: wipe the paperweight-userdev work dir so

@@ -45,7 +45,7 @@ internal class JobQueue {
 			if (reverse) job.folders.forEach { Config.force(it, null) }
 		}
 		val lines = job.endLines()
-		LOG.info("[Linear] {}", lines.first())
+		LOG.info("[Linear] {}", lines.take(if (job.state == JobState.FAILED) 2 else 1).joinToString(" ")) // the second line is the reason
 		lines.forEach { tell(user, it) }
 	}
 

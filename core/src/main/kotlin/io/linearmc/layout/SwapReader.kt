@@ -35,6 +35,7 @@ internal object SwapReader {
 		val chunks = arrayOfNulls<Packed>(1024)
 		val millis = LongArray(1024)
 		val hashes = IntArray(1024)
+		val offsets = LongArray(1024) // only of a swap
 		val damaged = BooleanArray(1024)
 	}
 
@@ -78,9 +79,9 @@ internal object SwapReader {
 	}
 
 	// Up to 1.4.0, a crash while the swap was being compacted could leave the chunk of another position at i.
-	// It is the one the master has there, and unlike two chunks that are really equal, the swap has it only once.
+	// It is the one the master has there. Two chunks that are really equal have a sector each.
 	private fun misplaced(i: Int, master: Copy, swap: Copy): Boolean =
-		(0 until 1024).any { it != i && same(swap, i, master, it) } && (0 until 1024).none { it != i && same(swap, i, swap, it) }
+		!same(swap, i, master, i) && (0 until 1024).any { same(swap, i, master, it) && (swap.offsets[it] == swap.offsets[i] || !same(swap, i, swap, it)) }
 
 	private fun same(a: Copy, i: Int, b: Copy, j: Int): Boolean =
 		a.hashes[i] == b.hashes[j] && a.millis[i] == b.millis[j] && b.chunks[j] != null && a.chunks[i]!!.same(b.chunks[j]!!)
@@ -139,7 +140,8 @@ internal object SwapReader {
 			val entry = 21 + i * 17
 			// Not live means deleted or never saved. The swap cannot tell which, so the master copy stays.
 			if (header.get(entry + 16) != 1.toByte()) continue
-			val length = unpack(worker, swap, header.getLong(entry), header.getLong(entry + 8))
+			copy.offsets[i] = header.getLong(entry)
+			val length = unpack(worker, swap, copy.offsets[i], header.getLong(entry + 8))
 			copy.damaged[i] = length <= ENVELOPE || !store(copy, i, worker, length, seed)
 		}
 		copy

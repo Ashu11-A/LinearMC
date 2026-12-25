@@ -191,7 +191,8 @@ class Converter @Throws(IOException::class) constructor(
 				}
 				Regions.swap(staged, verdict.keep) { check(folder, setOf(verdict.keep, target), mapOf(verdict.keep to verdict.content)) }
 			} finally {
-				for (file in SafeFiles.externals(staged) + staged) Files.deleteIfExists(file)
+				// Without listOf, + adds each name of the path instead of the path.
+				for (file in SafeFiles.externals(staged) + listOf(staged)) Files.deleteIfExists(file)
 			}
 		}
 		for ((file, content) in contents) if (file != verdict.keep && file != target) {

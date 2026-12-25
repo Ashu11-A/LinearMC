@@ -114,6 +114,32 @@ jobs:
           CORE_LIBS: ${{ runner.temp }}/corelibs
         run: bash linear-core/build.sh
 
+  adapter:
+    # The Kotlin core, and the adapter on every Paper bundle. The adapter is
+    # compiled once against the oldest one (the first pin); the other runs use
+    # those classes, like a server uses the jar.
+    needs: [static]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Kotlin core + adapter tests
+        run: |
+          set -euo pipefail
+          GRADLE=versions/plugins/horizon/1.0.0/gradlew
+          "$GRADLE" -p core test
+          for pin in versions/plugins/horizon/upstream.horizon-26.*.properties; do
+            "$GRADLE" -p adapter test -PtestBundle="$(sed -n 's/^HORIZON_DEV_BUNDLE=//p' "$pin")"
+          done
+
   unit:
     # Slower gate (minutes): compile the fork, then run the Linear suites.
     # Staging (checkout + Folia clone + patch/test staging) goes through G2's
@@ -189,13 +215,13 @@ jobs:
 
   horizon:
     # Per-bundle gate for the standalone plugin: build against each pinned
-    # dev bundle plus the full JUnit suite, including the reflection patcher
-    # check (mixin targets must exist in every bundle). Runs on every push
+    # dev bundle, one of them of Folia, and apply the mixins to its server
+    # (every hook must be in the result). Runs on every push
     # so the plugin can never silently rot while server legs are green.
     needs: [static, horizon-pins]
     if: needs.horizon-pins.outputs.count != '0'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.horizon-pins.outputs.matrix) }}
@@ -203,7 +229,7 @@ jobs:
       run:
         working-directory: supplement/versions/plugins/horizon/1.0.0
     steps:
-      - name: Checkout (supplement root for the linear-core composite)
+      - name: Checkout (supplement root for the adapter composite)
         uses: actions/checkout@v5
         with:
           path: supplement

@@ -1,91 +1,87 @@
 # Mixin contract
 
-Every plugin patch selector is traced to a verified server method.
-Verify mechanically before release. Any drift fails the gate.
+Every hook of the plugin, and the method of the server it goes into. The jar is
+compiled against 26.1.2 and declares `api-version: "26.1"`; the same jar runs on
+26.2 and 26.3. Each hook makes one call to `adapter/`, which does the work.
 
-Current proven trace, bytecode verified on the dev bundle:
-(the shipped jar builds against 26.1.2 and declares `api-version: "26.1"`;
-the same jar is tested on 26.2 and 26.3)
+`MixinDescriptorsTest` applies the mixins to the server of a dev bundle and looks
+for every hook below in the result. A hook that moved fails that test, and it
+fails the boot of a server.
 
-| Plugin patch purpose | Server method it targets | Notes |
+| Hook | Where in the server | What it does |
 | --- | --- | --- |
-| Field shadows | `RegionFileStorage.folder`, `REGION_SHIFT` | Widened in `linearmc.at` |
-| File name overwrite | `getRegionFileName(II)` | Fallback only: configured extension for call sites not redirected below |
-| Existing-first name | `getRegionFileName(II)` INVOKE in `getRegionFile(ChunkPos;Z)` and `moonrise$getRegionFileIfExists(II)` | The host checks `Files.exists` on this name before any open hook; an existing region in another format must keep its name or it is regenerated. First `DeferredRegionCloses.awaitPending`: a region evicted before its first flush has no file until its close ends, and the host would remember it as non-existing. Core `LinearStorageProbe.resolveFileName`, then `hostOpening` (records an `.mca` so a live convert never deletes it; a region converted away resolves to its new file); broken-symlink halt here too |
-| Open dispatch | `new RegionFile` NEW in the same two methods | Waits for a pending close of the region, dispatches by extension (`.linear`, `.b_linear`, else vanilla); the final path goes through `hostOpening` too |
-| Cache counters | `getAndMoveToFirst(J)` INVOKE in the same two methods | `/linearstats` hit/miss (fork `minecraft-0010` parity) |
-| Flush-unlock | `RegionFile.close()` INVOKE in the same two methods, deferred to `DeferredRegionCloses`; drained at RETURN of `getRegionFile`, `moonrise$readData/finishRead/finishWrite`, `write` when the monitor is not held | Eviction close never runs under the storage monitor; a reopen first finishes the pending close (fork `minecraft-0011` parity) |
-| Reopen after eviction | shadowed methods `getRegionFile(ChunkPos;Z)` and `moonrise$getRegionFileIfExists(II)`; no injector | The host looks a region up under the monitor and uses it outside (`moonrise$finishWrite`, `moonrise$readData`, `read`, `scanChunk`, `write`), so an eviction can close it in between. The Linear wrappers get the storage (`RegionReopener`) at open; an operation rejected with core `ClosedRegionFileException` runs again on the region the storage reopens, or fails when it is the same handle (storage closed). `linear$reopen` tries both flag values: true means "create" on 26.3 and "existing only" on 26.1.2 and 26.2. The wrappers release their super state at open because the 26.3 `RegionFile.close()` takes the monitor that `moonrise$readData` holds (fork `minecraft-0009` parity) |
-| Close / flush hooks | `close` TAIL, `flush` HEAD | Evict / drain the folder's coordinator; the flush drain is forced, so it joins flushes already running (fork `minecraft-0009` parity) |
-| Save drain | `ServerChunkCache.save(Z)` TAIL | `/save-all flush` forces every dirty Linear file (fork `minecraft-0017` parity) |
-| Save-all barrier (Paper) | `SaveAllCommand.saveAll`: `MinecraftServer.saveEverything(ZZZ)Z` INVOKE (redirect, `require = 0`) | Paper shape: a flush save runs, the forced barrier runs, players are saved again after their chunks, then the core ticket (chunk I/O fences, staged coupled saves, forced barrier) writes `linear-checkpoint/save-all.done` (fork `minecraft-0019` parity). The wait runs on the main thread, so its budget is 20 s (below the 60 s watchdog). CanvasMC replaces that call, so the site is host-optional; `HorizonSaveBarrierTest` asserts it on every Paper bundle |
-| Save-all barrier (region hosts) | `SaveAllCommand.saveAll(Lnet/minecraft/commands/CommandSourceStack;Z)I` HEAD (inject, cancellable, `require = 0`) | Folia/CanvasMC hosts only (`HorizonRegionSaveAll.applies()`): cancels the host body and runs the region-scheduled barrier of the forks (one tick task per owned region section, chunks then that region's players, sealed core ticket, marker; Canvas global/world data first when the host has `autosaveSafeGlobalData`). The region API (`RegionizedServer`, `ThreadedRegionizer`, `saveAllChunksRegionised`) is resolved reflectively; an unresolved API fails the command loudly. Same method on Paper, so `MixinDescriptorsTest` checks the descriptor; live PASS on Folia 26.3 and CanvasMC 26.3 hosts (tests/RESULTS.md round 4) |
-| Save-all registration (Folia) | `Commands.<init>(Commands$CommandSelection;CommandBuildContext;Z)V` RETURN (inject, `require = 0`, `CommandsMixin`) | Registers vanilla `SaveAllCommand` when a region host left it out (Folia); a no-op where the `save-all` node exists (Paper, CanvasMC). The Paper Brigadier constructor exists on every host; `MixinDescriptorsTest` + `HorizonSaveBarrierTest` check it per bundle |
-| Save-off lease | `MinecraftServer.setAutoSave(Z)Z` RETURN | Arms/disarms the core lease; same method on Paper, Folia and CanvasMC |
-| Player autosave gate | `PlayerList.saveAll(I)V` INVOKE in `MinecraftServer.tickServer` (redirect) | Skipped while any level has `noSave` (save-off flips every level); every host's `tickServer` makes this call |
-| Player data | `PlayerDataStorage.<init>` RETURN, `Util.safeReplaceFile` INVOKE in `save` (redirect), `load(NameAndId;String)` RETURN | Orphan temp quarantine, durable replace, WARN on `.dat_old` fallback (`durable-player-data`) |
-| Stats / advancements | `Files.newBufferedWriter(Path;Charset;[OpenOption)` INVOKE in `ServerStatsCounter.save` and `PlayerAdvancements.save` (redirect) | Core atomic writer when `durable-player-data` is on |
-| Coupled save: logout | `PlayerList.save(ServerPlayer)` INVOKE in `remove(ServerPlayer;Component)` (redirect) | With `coupled-save.enabled`, the quit save runs as a capture of the player's region (`HorizonCoupledSave`); direct otherwise (fork `minecraft-0020` parity). Same site on Paper, Folia and CanvasMC |
-| Coupled save: `Player#saveData` | `CraftPlayer.saveData()` HEAD (cancellable) | A capture when coupled save is active on the player's own thread; the host method runs otherwise (fork `paper-0013` parity) |
-| Coupled save: player data | `PlayerDataStorage.save(Player)` HEAD (cancellable), `load(NameAndId;String)` HEAD (cancellable) | Inside a capture the `.dat` is serialized in memory and staged (the host body up to the serialization is mirrored); a load returns a staged save before the file |
-| Coupled save: stats / advancements reads | `Files.isRegularFile(Path;[LinkOption)` and `Files.newBufferedReader(Path;Charset)` INVOKE in `ServerStatsCounter.<init>` and `PlayerAdvancements.load(ServerAdvancementManager)` (redirect) | A staged save is read before the file |
-| Coupled save: periodic and stop | the player autosave gate above (`HorizonCoupledSave.periodic`), `MinecraftServer.stopServer` HEAD, final stop barrier | Captures replace the periodic player save while the flag is on; the stop ends captures, the final drain writes what is still staged. The chunk I/O fences read Moonrise's private `RegionDataController.chunkTasks` and `ChunkIOTask` fields reflectively (not a mixin); `HorizonCoupledSaveTest` asserts they resolve on every bundle, and a host where they do not keeps coupled save off with an ERROR |
-| Coupled save: departure | `ServerPlayer.preChangeDimension()` HEAD and `ServerPlayer.respawn(Consumer;RespawnReason;Z)V` HEAD (`require = 0`, `ServerPlayerMixin`) | Folia/CanvasMC only (the methods do not exist on Paper): before a player leaves a region, the source region saves its chunks and stages the player (`HorizonCoupledSave.departure`, fork `minecraft-0020` parity). On Paper one capture covers every chunk, so nothing is needed. No Paper dev bundle has these targets, so `MixinDescriptorsTest` cannot check them; live check on Folia/CanvasMC hosts pending |
-| Startup conversion | `DedicatedServer.initServer`, before `SparksFly.enableEarlyIfRequested()` (cancellable) | Before plugins load and before any storage opens, like the Canvas overlay; `false` aborts boot |
-| Final stop barrier | `onServerExit()` INVOKE in `MinecraftServer.stopServer` (Paper) or `stopPart2` (Folia/Canvas) | After the final save and region I/O flush on every host |
-| Upgrader awareness | `RegionStorageUpgrader.getAllChunkPositions`: `listFiles`, `REGEX`, `new RegionFile` | Inert while Paper 26.x stubs `--forceUpgrade` |
+| Region name | `getRegionFileName(II)` INVOKE in `RegionFileStorage.getRegionFile(ChunkPos;Z)` and `moonrise$getRegionFileIfExists(II)` | `HostFiles.name`: the file that the region has in any format, or the configured format for a new one. Stops the server at a broken link |
+| Region exists | `Files.exists` INVOKE in the second method before 26.3, `Files.isRegularFile` INVOKE in the first one on 26.3 | `HostFiles.exists`: a running conversion may have moved the file after its name was read, and the host would remember the region as missing |
+| Region open | `new RegionFile` NEW in the same two methods | `HostFiles.open`: a `LinearFile`, or the class of the server for `.mca`. A new region gets its file here, so no later lookup misses it |
+| Cache counters | `getAndMoveToFirst(J)` INVOKE in the same two methods | `HostFiles.count`: hits and misses of `/linearstats` |
+| Eviction | `RegionFile.close()` INVOKE in the same two methods | `HostFiles.retire`: takes note of a Linear region that leaves the cache, and closes an `.mca` file like the server. A region evicted while another thread uses it stays usable: opening it again finds the same one. After a live conversion to `.mca` what that thread does goes to the `.mca` file |
+| Save after eviction | RETURN of `moonrise$startWrite`, `moonrise$finishWrite`, `moonrise$readData`, `moonrise$finishRead`, `read`, `write` and `scanChunk` | `HostFiles.drain`: saves those regions without the lock of the storage. Never at the end of a lookup: the thread still has to use the file it found, and during the save another thread could evict and close an `.mca` file |
+| Chunk write | `moonrise$startWrite` INVOKE in `RegionFileStorage.moonrise$startWrite` | `HostFiles.startWrite`: a Linear region takes the NBT as it is. Without it the server compresses each chunk for `.mca` first |
+| Storage flush and close | `flush` HEAD, `ExceptionCollector.throwIfPresent()` INVOKE in `close` | Every region of the folder is on disk afterwards |
+| Upgrader | `RegionStorageUpgrader.getAllChunkPositions`: `listFiles`, `REGEX`, `new RegionFile` | Sees every format. Does nothing while Paper 26.x blocks `--forceUpgrade` |
+| World save | `ServerChunkCache.save(Z)` TAIL | With `flush`, every region is on disk afterwards |
+| `save-all` on Paper | `saveEverything(ZZZ)Z` INVOKE in `SaveAllCommand.saveAll`, `require = 0` | `RegionSave.saveEverything`: chunks, players, marker. The main thread waits for 20 s at most, below the 60 s of the watchdog. Folia and CanvasMC do not have this call |
+| `save-all` on Folia and CanvasMC | `SaveAllCommand.saveAll(CommandSourceStack;Z)I` HEAD, `require = 0` | `RegionSave.run`: each region is saved on its own thread. Does nothing on Paper. The region classes are found at run time; if they are not there, the command fails and says so |
+| `save-all` registration | `Commands.<init>(CommandSelection;CommandBuildContext;Z)V` RETURN, `require = 0` | Registers the command on Folia, which leaves it out |
+| `save-off` | `MinecraftServer.setAutoSave(Z)Z` RETURN | Starts or ends the lease |
+| Periodic player save | `PlayerList.saveAll(I)V` INVOKE in `MinecraftServer.tickServer` | Nothing during `save-off`; a coupled save when it is due |
+| Stop | `MinecraftServer.stopServer` HEAD | From here player files wait for the last chunks |
+| End of the stop | `onServerExit()` INVOKE in `stopServer` (Paper) or `stopPart2` (Folia, CanvasMC) | After the last chunk write: every region and player file is on disk |
+| Startup conversion | `DedicatedServer.initServer`, before `SparksFly.enableEarlyIfRequested()` | Before plugins load and worlds open. `false` ends the start |
+| Player quits | `PlayerList.save(ServerPlayer)` INVOKE in `remove(ServerPlayer;Component)` | The chunks around are saved first |
+| `Player#saveData` | `PlayerDataStorage.save(Player)` INVOKE in `CraftPlayer.saveData()` | The same |
+| Player leaves a region | `ServerPlayer.preChangeDimension` and `respawn(Consumer;RespawnReason;Z)V` HEAD, `require = 0` | Folia and CanvasMC only: the region that the player leaves is saved. On Paper one save has every chunk |
+| Player data | `PlayerDataStorage`: `<init>` RETURN, `save(Player)` HEAD, `Util.safeReplaceFile` INVOKE in `save`, `load(NameAndId;String)` HEAD and RETURN | Unfinished files are set aside; the file waits in memory during a coupled save and is read from there; one atomic replace; a warning when `.dat_old` was used |
+| Statistics and advancements | `Files.newBufferedWriter`, `isRegularFile` and `newBufferedReader` INVOKE in `ServerStatsCounter` and `PlayerAdvancements` | The same for these files |
 
-Multi-method injectors (both storage methods; the Moonrise exists path only
-owns these call sites on 26.1.2) use `require = 1`: one site overall is
-enough. `MixinDescriptorsTest` checks, per dev bundle, that every selector,
-shadow and overwrite exists and that every required INVOKE/NEW/FIELD target
-is really called inside its host method (bytecode).
+The writes that the server has not finished are read from private fields of
+Moonrise (`RegionDataController.chunkTasks`, `ChunkIOTask`), which is not a
+mixin. `CoupledTest` checks on every bundle that they are found. On a server
+where they are not, coupled save stays off and an ERROR says so.
 
-Per-MC retrace (HORIZON_REF `31d1a1b7` = Horizon stable build #90; build pin in
-`versions/plugins/horizon/upstream.horizon.properties`, per-bundle test pins
-in `upstream.horizon-<mc>.properties`):
+On CanvasMC `World.save()` and the management protocol do not go through these
+hooks. They use its own save-all, which saves the players right after it queued
+the chunks, so a crash at that moment can leave a player file ahead of them.
 
-| Selector | 26.1.2 | 26.2 | 26.3 |
-| --- | --- | --- | --- |
-| Storage redirects in `getRegionFile` | verified | verified | verified |
-| Same redirects in `moonrise$getRegionFileIfExists` | verified | verified | no site (delegates) |
-| `getRegionFileName` overwrite, shadows, `close`/`flush` | verified | verified | verified |
-| Shadowed `getRegionFile(ChunkPos;Z)` and `moonrise$getRegionFileIfExists(II)` | verified (flag: existing only) | verified (flag: existing only) | verified (flag: create) |
-| Stop barrier (`stopServer` on Paper bundles) | verified | verified | verified; live on Paper, Folia, Canvas |
-| Startup, save drain, upgrader | verified | verified | verified |
-| Save barrier, lease, player gate, player data, stats/advancements writers | verified | verified | verified (all three by `MixinDescriptorsTest` + `HorizonSaveBarrierTest`, 2026-11-25) |
-| Region-host save-all (`SaveAllCommandMixin` HEAD, `CommandsMixin`) | verified (descriptor) | verified (descriptor) | verified (descriptor, 2026-11-26); reflective region API live on Folia/CanvasMC hosts only |
-| Coupled save (logout, `saveData`, player data/stats/advancements reads, `stopServer` HEAD, reflective fences) | verified | verified | verified (all three by `MixinDescriptorsTest` + `HorizonCoupledSaveTest`, 2026-11-26) |
-| Coupled save departure (`ServerPlayerMixin`, `require = 0`) | absent (Paper) | absent (Paper) | absent (Paper); Folia/CanvasMC-host targets unchecked, live pending |
+## Rules
 
-26.1.2 and 26.3 verified by `javap` against the dev bundles plus the
-reflection patcher check (`MixinDescriptorsTest#mixinTargetsExistInThisBundle`,
-run per bundle in the `test.yml` matrix); 26.2 verified by that same matrix.
-`upstream.horizon-26.1.2.properties` is present so every push covers the
-oldest bundle too, not only the release build. Selectors are
-`defaultRequire`, so any future miss fails the boot loudly instead of
-silently. The only exceptions are injectors marked `require = 0`, which
-`MixinDescriptorsTest` treats as host-shape optional; every other selector,
-`NEW` target, `INVOKE` target, shadow and overwrite of every `*Mixin.java` is
-checked per bundle.
+- `defaultRequire` is 1, so a missing hook fails the boot.
+- The hooks in both storage methods use `require = 1` for the two together: on
+  26.3 `moonrise$getRegionFileIfExists` calls `getRegionFile`. The test is
+  stricter: before 26.3 each of the two needs every hook that has a place there.
+- The two hooks for "region exists" are a `@Group` with `min = 1`: each server
+  has one of the two calls.
+- `require = 0` is only for hooks that some hosts cannot have. The table names
+  them, and the test expects each one on the servers that have the method.
+- `linearmc.at` widens `RegionFileStorage.folder` for the `@Shadow` field.
 
-Retired, kept for provenance: redirects that named the constructor
-descriptor were dead on arrival (the NEW point takes the class); a revision
-that redirected only the create path let vanilla Anvil code parse `.linear`
-files on the exists path.
+## Status
 
-Packaging notes proven in testing:
+`HORIZON_REF` `31d1a1b7` is Horizon stable build #90. The pins are in
+`versions/plugins/horizon/upstream.horizon*.properties`.
 
-- The compression library must be embedded in the jar, otherwise the first new-format write fails at runtime, which also proves the redirect engages.
-- The plugin descriptor follows the real schema with name, version, description, authors, mixins, dependencies, and wideners.
-- The paper half loads through the plugin flag, but the mixin jar must also sit in the plugins folder for discovery.
+| Hooks | 26.1.2 | 26.2 | 26.3 | Folia 26.3 |
+| --- | --- | --- | --- | --- |
+| `getRegionFile` | verified | verified | verified | verified |
+| `moonrise$getRegionFileIfExists` | verified | verified | delegates | delegates |
+| `saveEverything` in `save-all` | verified | verified | verified | no such call |
+| `ServerPlayer` | no such method | no such method | no such method | verified |
+| End of the stop | `stopServer` | `stopServer` | `stopServer` | `stopPart2` |
+| All others | verified | verified | verified | verified |
 
-For behavior and settings see docs/architecture.md and docs/configuration.md.
+CanvasMC publishes no dev bundle for 26.x, so only a real server proves the
+hooks there.
 
-## 26.3 stable bundle (26.3.build.253-stable)
+The boolean of `getRegionFile` means "create" on 26.3 and "existing only" on
+26.1.2 and 26.2. No hook reads it.
 
-Test pin moved from 26.3.build.140-beta to 26.3.build.253-stable. All mixin
-selectors resolve (MixinDescriptorsTest green). `RegionFile`-family interface
-no longer declares `getRecalculateCount()`; the Horizon region-file
-implementations keep the method without `@Override` so the 26.1.2 build pin
-and 26.2 still compile and run.
+## Packaging
+
+- `META-INF/jars/libs/` has the adapter (with the core and a renamed Kotlin
+  library), zstd, LZ4 and the hash. `META-INF/jars/plugin/` has the part that
+  Paper loads.
+- LZ4 has the version of the 26.x servers, because their copy may be loaded
+  first.
+- The jar must be in the `plugins` folder.
+
+For behavior and settings see `docs/architecture.md` and `docs/configuration.md`.

@@ -166,6 +166,29 @@ class ConverterTest {
 		check(path(".mca"), chunks)
 	}
 
+	// The names of the path of the world are also names of files that are not ours.
+	@Test
+	fun onlyItsOwnFilesAreDeleted() {
+		val decoys = listOf(Files.createFile(Path.of("${root.fileName}")), Files.createDirectory(Path.of("new_region")))
+		try {
+			for (to in Format.entries) {
+				source(to)
+				var retries = 0
+				val log = object : Log() {
+					override fun onRetry(source: Path, attempt: Int, reason: String) {
+						retries++
+					}
+				}
+				assertEquals(1, convert(to, log = log).first.converted)
+				assertEquals(0, retries)
+				assertTrue(decoys.all(Files::exists))
+				next()
+			}
+		} finally {
+			decoys.forEach(Files::deleteIfExists)
+		}
+	}
+
 	// First row of the rule for two files.
 	@Test
 	fun unreadableTargetIsSetAside() {

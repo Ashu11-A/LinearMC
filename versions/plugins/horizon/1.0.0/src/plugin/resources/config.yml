@@ -8,18 +8,15 @@
 # existing .linear files keep loading either way.
 # Edits require a restart; nothing here is re-read at runtime.
 region-format:
-  # ANVIL, LINEAR or B_LINEAR (case-sensitive; unknown values fall back to ANVIL).
+  # ANVIL or LINEAR (case-sensitive; unknown values fall back to ANVIL).
+  # B_LINEAR, from older versions, means LINEAR: .b_linear files are only read.
   format: LINEAR
   linear:
     compression-level: 6
-    # V1 (single blob), V2/V3 (bucketed DivineMC-compatible). Writers only;
-    # readers accept all versions regardless. Case-insensitive, default V1.
-    implementation: V1
-    # Bucket grid for V2/V3 writes: 1, 2, 4, 8, 16 or 32. Default 8.
-    grid-size: 8
     crash-on-broken-symlink: true
     flush-frequency: 10
     flush-max-threads: 1
+    # These three do nothing now.
     compression-workers: 0
     long-distance-matching: 0
     log-flush-batches: false
@@ -32,7 +29,7 @@ region-format:
     # as vanilla. Default true.
     durable-player-data: true
     # Coupled save order: a player file is never written before the chunks
-    # of its region are on disk. Off by default. On: every interval each
+    # of its region are on disk. On by default: every interval each
     # region (the whole server on Paper) saves all its chunks and stages its
     # players' .dat, stats and advancements in memory; they are written
     # (atomically) only after those chunks are durable. Logout,
@@ -55,10 +52,9 @@ worlds: {}
 #  "minecraft:the_end":
 #    compression-level: 9
 
-# /linear convert copies one world's region files to another layout.
-# Five migration formats: mca, v1, v2, v3, blinear (--to linear means v1).
-# Pumpkin migrates explicit-only:
-#   /linear convert <world> --from pumpkin --to <target> --execute
-# (per-job --grid 1|2|4|8|16|32; Pumpkin target fixes level 1, grid default 2).
-# Startup auto-conversion never rewrites Pumpkin files. /linear convert uses
-# --level (default 6, like the forks); -Dlinearmc.compression-level wins.
+# /linear convert copies one world's region files to the other format:
+#   /linear convert <world> --to-linear|--to-mca --execute
+# --from takes only one kind of file: mca, v1, v2, v3, blinear, pumpkin, linear.
+# Pumpkin files are converted only with --from pumpkin or when a chunk in them
+# changes, never at startup. Without --level the level is the one of the world;
+# -Dlinearmc.compression-level wins.

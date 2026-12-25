@@ -47,6 +47,9 @@ for i, l in enumerate(lines):
         sites.append(enc[1])
 
 src = open(mixin).read()
+# The mixin names its methods with constants.
+for name, value in re.findall(r'static final String (\w+) = ("[^"]*");', src):
+    src = re.sub(rf'\b{name}\b(?! =)', lambda _: value, src)
 # Only @Redirect blocks at a NEW site count: other annotations name the same methods.
 blocks = re.split(r'(?m)^(?=\s*@(?!At\b)\w+)', src)
 redirects = [n for blk in blocks
