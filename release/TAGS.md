@@ -1,28 +1,29 @@
 # Tag scheme
 
-LinearMC release tags use the `v<base>-release.<N>` form from v1.1.4 onward.
-The base version names the patch set, and `N` counts releases of that set
-(a build against a new upstream, or a rebuild).
+A release tag is always `v<X.Y.Z>-release.<N>`.
+
+- `X.Y.Z` names the patch set. A change of ours raises it.
+- `N` counts the releases of that set, from 1. A rebuild, or a build against a
+  newer upstream, raises only `N`.
 
 | Tag | Meaning |
 | --- | --- |
-| `v1.1.4-release.1` | First release of the v1.1.4 patch set. |
-| `v1.1.4-release.2` | A later rebuild/release of the same patch set. |
+| `v2.0.0-release.1` | First release of the 2.0.0 patch set |
+| `v2.0.0-release.2` | A later release of the same patch set |
 
-The older tags `v1.0.0`, `v1.1.0`, `v1.1.1`, `v1.1.2` and `v1.1.3` stay
-exactly as they are; nobody aliases, moves or deletes them. Don't create a new
-plain `vX.Y.Z` tag. A release tag is always `vX.Y.Z-release.N`.
+The first tag of this form is `v1.1.4-release.1`. Never create a new plain
+`vX.Y.Z` tag. Never move, delete or alias a tag that exists, including the old
+plain ones (`v1.0.0` to `v1.1.3`, `v1.2.0`, `v1.3.0`).
 
 ## Asset names
 
-Asset filenames carry the base version (`2.0.0`), and the tag carries the
-release counter (`v2.0.0-release.1`). The release body writes the upstream
-build as `#N`, but GitHub rewrites a literal `#` in an asset filename, so the
-filename spells it `+build.N`. GitHub keeps the `+`, which is semver build
-metadata.
-
-Examples:
+An asset name has the base version without the release counter, and the number of
+the upstream build as `+build.<N>`:
 
 - `linearmc-folia-26.3-2.0.0+build.30.jar`
 - `linearmc-canvas-26.3-2.0.0+build.1060.jar`
 - `linearmc-horizon-26.1-26.3-2.0.0+build.90.jar`
+
+The forks have the Minecraft version in the name. The Horizon plugin has the
+range that its one jar supports. The release text writes the build as `#N`, but
+GitHub rewrites a `#` in a file name, so the name uses `+build.N`.

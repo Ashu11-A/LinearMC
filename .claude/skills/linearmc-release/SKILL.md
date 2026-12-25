@@ -1,32 +1,40 @@
 ---
 name: linearmc-release
-description: "Cut a LinearMC release - tag scheme vX.Y.Z-release.N, jar asset names with +build.N, release notes carrying upstream #N builds, parity and test gates. Use when preparing, tagging, drafting notes for, or verifying a release."
+description: "Cut a LinearMC release - tag scheme vX.Y.Z-release.N, jar asset names with +build.N, release notes with the upstream #N builds, parity and test gates. Use when preparing, tagging, drafting notes for, or verifying a release."
 ---
 
 # Releasing LinearMC
 
-Source of truth: `release/TAGS.md`, `release/RELEASE.md`, `CONTRIBUTING.md` ("Cutting a release"), `.github/workflows/build.yml`.
+The steps are in `CONTRIBUTING.md`, "Cutting a release". The names of tags and jars are
+in `release/TAGS.md`. The pins are in `release/RELEASE.md`. Do not repeat them elsewhere.
 
-## Naming (canonical: `release/TAGS.md`, do not restate it elsewhere)
-
-- Tags are `vX.Y.Z-release.N`. A new patch set bumps `X.Y.Z`; a rebuild or an upstream companion of the same set bumps `N`.
-- Never create a plain `vX.Y.Z`. Never move or delete a historical tag.
-- Asset names carry `+build.<upstreamN>`. The release body uses `#N`, injected by `scripts/release-notes.py`.
+**Never publish a release or push a tag without the explicit approval of the user.**
 
 ## Gates (all must pass)
 
-1. `scripts/parity-check.sh --release`: zero `gap`. `build.yml` (`discover` job) refuses a tag build otherwise.
-2. CI green: `test.yml` (static, core, unit, horizon matrix, config-check) and `build.yml` (build plus boot smokes).
-3. Live matrix on the built jars, including the migration and clean-stop scenarios (skill `linearmc-test`). Record sha256 and results.
-4. The plugin-internal version (`paper-plugin.yml`, `horizon.plugin.json`, `build.gradle.kts`) follows the tag. CI stamps it on tags.
-5. `CHANGELOG.md` has an entry. The README compatibility list matches the pins.
+1. `scripts/parity-check.sh --release`: no `gap`. `build.yml` refuses a tag otherwise.
+2. `scripts/validate-all.sh --jars` locally, and `test.yml` green on the commit.
+3. The tests on real servers with the built jars, with old worlds and a clean stop
+   (skill `linearmc-test`). Record the sha256 of each jar and the results.
+4. No `TODO(` is left that the release text presents as done:
+   `grep -rn 'TODO(' README.md docs release`.
+5. `CHANGELOG.md` has the entry, and the compatibility table in `README.md` matches the
+   pins.
 
-## Steps
+## Notes
 
-Follow `CONTRIBUTING.md` "Cutting a release", which is the canonical step list. Verify afterwards:
+- A release that only follows upstream has an introduction and the build table, nothing
+  else.
+- `scripts/release-notes.py` writes the table between two HTML markers. Do not write it
+  by hand.
+- The version inside the plugin comes from the tag. There is no file to edit.
+- Drafts are in `release/notes-drafts/`.
+
+## Afterwards
 
 ```bash
 gh release view vX.Y.Z-release.N --repo Ashu11-A/LinearMC
 ```
 
-Every `gh release` call carries `--repo`. Never publish or push tags without explicit user approval.
+Three jars, the names of `TAGS.md`, and the build table in the text. If one leg failed,
+build only that one again (`release/RELEASE.md`, "Per-version builds").

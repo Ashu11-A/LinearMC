@@ -1,38 +1,47 @@
 ---
 name: linearmc-core-dev
-description: Change linear-core (format, codec, config, flush, convert, command modules) safely. Use for any edit under linear-core/, new region-format versions, codec or flush behaviour, conversion pipeline, command parser/queue/stats, or when moving duplicated leg logic into the core.
+description: Change the Kotlin core/ (layouts, regions, flush, save order, conversion, commands, config) or adapter/ (what knows the server) safely. Use for any edit under core/ or adapter/, for a new layout, or when logic found in a patch, overlay or mixin has to move out of it.
 ---
 
-# linear-core development
+# Changing core/ and adapter/
 
-## Module boundaries (dependency order)
+## Where code goes
 
-`format` (names, probes, policy enums; JDK only) → `codec` (zstd/lz4, V1/V2/V3/B_LINEAR/Pumpkin, buffers) → `config` → `flush` (coordinator, fan-out, timings) → `convert` (scan, pipeline, routing, validation) → `command` (parser, queue, runner, stats views).
+| Part | Holds | Must not |
+| --- | --- | --- |
+| `core/` (`io.linearmc.*`) | Every rule: `layout`, `region`, `flush`, `save`, `convert`, `command`, `config` | Name Minecraft, Paper or Bukkit; it would not compile |
+| `adapter/` (`io.linearmc.server`) | What needs a server type: `HostFiles`, `LinearFile`, `AnvilStore`, `HostSave`, `RegionSave`, `PlayerHooks`, `StartupHost`, `ConfigFile`, `BukkitCommand`, `FlushEvents` | Hold a rule that the core could hold |
+| Patch, overlay, mixin (Java) | One short call per change | Hold a rule |
 
-- No NMS, Bukkit or Paper imports anywhere: `linear-core/build.sh` runs a strict grep gate.
-- Host-specific behaviour enters through seams (`linear$set*Supplier`, `FlushListener`, `CommandSender`, sinks), never through imports.
-- Logic that two legs implement separately belongs here. Examples: `LinearStorageProbe.resolveFileName`, `LinearFolderNames.STORAGE_FOLDERS`.
+The core reaches the server through `RegionStore`, `AnvilOpener`, `SaveHost` and
+`FlushListener`. The adapter finds what only Folia and CanvasMC have by reflection,
+because it is compiled against Paper 26.1.2 and the same classes run everywhere.
 
-## Rules
+Plugins use these names, so they never change: `LinearRegionFlushCompletedEvent` (in
+three packages) and `io.papermc.paper.linear.LinearStats`.
 
-1. Wire formats are normative: `docs/linear-format-requirements.md`. Never change bytes of an existing version. A new layout gets a new version byte, a detector rule and converter routes.
-2. Readers accept every version. Writers write the configured one.
-3. Hot path (per chunk read/write/flush): no per-call allocation of large buffers or zstd streams/contexts. Reuse them per thread or per file (`docs/performance.md`; SectorTool `ZstdCtxManager` in `proof/refs/SectorTool` is the model).
-4. Writes are atomic: temp file, fsync, `ATOMIC_MOVE`. Never weaken this.
-5. Every public behaviour gets a JUnit 4 test in `<module>/tests/net/linear/...`. `build.sh` discovers `*Test.java` automatically.
+## Rules that are easy to break
 
-## Build and test
-
-```bash
-CORE_LIBS=$PWD/proof/corelibs linear-core/build.sh   # NMS gate + compile + all suites
-```
-
-- Dependency pins: `linear-core/*/build.gradle.kts`, mirrored in `linear-core/build.sh`, Horizon `build.gradle.kts`, Folia `build-hunk.py` and `scripts/stage.sh` (Canvas deps). Change all of them together until a single version catalog lands.
-- Horizon consumes the core through `includeBuild`. After a core change, also run the Horizon tests (skill `linearmc-test`).
-- The forks copy core sources at staging (`scripts/stage.sh`, which CI also calls). Compile and test both forks locally with `scripts/validate-all.sh`.
+1. A new layout needs a new version byte, a detection rule, golden files and a section
+   in `docs/linear-format-requirements.md`. The bytes of an existing one never change.
+2. One `LinearRegion` per region while anything uses it. Leaving the cache of the
+   server saves it and does not close it.
+3. `HostFiles.drain` never runs between finding a file and using it.
+4. Locks of a region: `flushLock` first, then the others. Never do I/O under `slotLock`
+   or under the monitor of `FolderFlush`.
+5. A forced flush never runs on a `linear-flush`, `linear-barrier` or `linear-pulse`
+   thread.
+6. `Regions.locked` is one lock for every folder, so its action must be short.
+7. Every public behaviour has a JUnit 5 test in `src/test/kotlin`. A change to
+   `SafeFiles` or to the write path also needs a case in `DurabilityTest`, which makes
+   each step fail.
+8. Little code, readable at first read. No wrapper that only passes a call on.
 
 ## Done means
 
-- Core suites green, and the Horizon suite green on all three dev bundles.
-- The parity contract is updated when a capability changes (skill `linearmc-parity`).
-- Reviewed with skill `linearmc-review`.
+- Core green; adapter and Horizon green on every pinned bundle; both forks green
+  (`scripts/validate-all.sh`). `CONTRIBUTING.md`, "Tests", has the single commands.
+- Dependency versions changed in all four places ("The build-file hunk" in
+  `CONTRIBUTING.md`).
+- `parity/capabilities.yml` updated when a capability changed (skill `linearmc-parity`).
+- Reviewed (skill `linearmc-review`).

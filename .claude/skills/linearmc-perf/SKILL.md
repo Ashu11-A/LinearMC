@@ -1,26 +1,47 @@
 ---
 name: linearmc-perf
-description: Measure and improve LinearMC performance - flush CPU, compression ratio, allocation/GC on the chunk hot path, bucketed V2/V3 rewrites, Horizon double compression. Use for benchmarks, profiling, compression-level questions, or any optimization claim.
+description: Measure and improve LinearMC performance - flush CPU, compression ratio, allocation and GC on the chunk hot path, memory per open region. Use for benchmarks, profiling, compression-level questions, or any optimization claim.
 ---
 
 # LinearMC performance
 
+`docs/performance.md` has the results that hold today and what was never measured.
+
 ## Ground rules
 
-- No optimization without a before/after number on the same machine and the same world. Store results in `docs/benchmarks/<mc>/`.
-- Compression level default is 6. Levels ≥12 are documented as unsafe (`README.md`, "Safety & limits").
-- Correctness gates stay on: core suites plus round-trip and fuzz tests (`RoundTripPropertyTest`, `FuzzEnvelopeTest`).
+- No optimization without a number before and after, on the same machine and the same
+  world.
+- Compare CPU time as well as elapsed time. Other work on the machine changes the
+  second one.
+- Say whether the data is synthetic. Generated chunks compress differently from real
+  ones.
+- The safety steps stay on while you measure: hashes on open, fsync, atomic rename.
+- The level is 6 by default. Levels of 12 and above are unsafe on a live server.
 
-## Open opportunities
+## Where the time goes
 
-Tracked in `docs/performance.md` ("Open work"): pooled zstd contexts/buffers, recompressing only dirty V2/V3 buckets, removing the Horizon double compression.
+- A full save is almost all zstd. A small save compresses only the dirty buckets, but
+  still writes the whole file.
+- V1, B_LINEAR and Pumpkin files are unpacked whole at open. Measure them apart from V3.
+- Unpacked chunks are dropped after 10 seconds without use, so a benchmark that pauses
+  measures another case.
+- Open regions use the Java heap. Watch `-Xmx`.
 
 ## How to measure
 
-- Micro benchmarks: a JUnit-driven harness in `linear-core` (encode/decode of real region samples; record ops/s and bytes allocated via `-XX:+UnlockDiagnosticVMOptions` or JFR allocation events).
-- Macro benchmarks: `EXTRA_JAVA_OPTS="-Dlinearmc.implementation=V2" scripts/server-smoke.sh <dir> loadgen 120 [horizon] LINEAR`. Compare `/linearstats` flush latency (p50/p99), disk size and MSPT across ANVIL, LINEAR V1 and LINEAR V2.
-- Profiling: JFR (`-XX:StartFlightRecording=duration=120s,filename=proof/perf.jfr`), then inspect the `linear-flush-*` threads.
+- **Core:** the repository has no benchmark harness. Write one in `proof/` against
+  `io.linearmc.region.LinearRegion`, with real region files. Take the median of several
+  rounds after warm-up.
+- **Allocation:** JFR, `-XX:StartFlightRecording=duration=120s,filename=proof/perf.jfr`.
+  Look at the chunk I/O threads and `linear-flush-<n>`.
+- **Server:** `scripts/server-smoke.sh <dir> loadgen 120 [horizon] LINEAR`, and the same
+  with `ANVIL`. Compare `/linearstats`, disk size and tick time. `EXTRA_JAVA_OPTS` adds
+  JVM flags.
 
-## Report format
+`-Dlinearmc.implementation` and `-Dlinearmc.grid-size` do nothing now: only V3 is
+written, with a grid of 8 for new files.
 
-State the workload, MC version, leg, level, implementation and grid. Give the metric before and after, with the delta and its variance across at least 3 runs. Name the commit.
+## Report
+
+Workload, Minecraft version, leg, level and commit; the number before and after; the
+spread over at least 3 runs. A result that holds goes in `docs/performance.md`.

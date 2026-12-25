@@ -1,17 +1,9 @@
-# Shared hunks, line 26.3
+# Shared patches, line 26.3
 
-This folder holds hunks that are byte-identical across server legs. Each leg
-pulls them in at stage time instead of carrying its own copy. Hunks that are
-nearly identical but differ in mappings stay with each server as thin adapters
-that delegate to `linear-core`.
+This folder has no patches now. `scripts/stage.sh folia` copies any
+`minecraft-*.patch` or `paper-*.patch` from here before the patches of
+[../folia/](../folia/). The CanvasMC overlay does not use this folder.
 
-Rules:
-
-- A shared hunk must pass the full patch apply and the storage test suite on every leg that uses it.
-- Never share a hunk if doing so changes the Anvil path.
-
-The folder is empty for now. The former flush-unlock hunk (0011) was folded into
-Folia `minecraft-0009`, because Paper 26.3 rewrote `RegionFileStorage`.
-
-`docs/architecture.md` explains what the shared code does, and
-`docs/configuration.md` covers the settings.
+Put code that both forks need in `adapter/` or `core/`. A patch belongs here only
+if it is byte-identical for every leg that stages it, passes the Linear suite on
+each, and does not change what the server does with `.mca` files.

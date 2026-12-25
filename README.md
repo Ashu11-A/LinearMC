@@ -17,14 +17,11 @@
 <br>
 
 <p align="center">
-<strong>Minecraft worlds that take less disk space and play exactly the same.</strong>
+<strong>Minecraft worlds that take less disk space.</strong>
 <br>
 <sub>
-LinearMC stores each region as one compressed <code>.linear</code> file
-instead of a padded file of 4 KiB sectors. On large survival worlds that saves
-up to <strong>45% of disk</strong>. Java players, Bedrock players and plugins
-all see the same world, and a crash no longer leaves player inventories out of
-step with the chunks around them.
+LinearMC stores each region of a world as one compressed <code>.linear</code> file
+instead of an <code>.mca</code> file. Blocks, items, players and plugins see the same world.
 </sub>
 </p>
 
@@ -34,12 +31,11 @@ step with the chunks around them.
 
 ## At a glance
 
-* Region files become compact `.linear` files. Gameplay does not change.
-* Existing `.mca` files of a Linear world are converted at startup. Older Linear files are read as they are.
-* Any world can go back to the normal format, and once it has, you can swap in the stock server jar.
-* `/linearstats` or `/linear stats` shows live compression figures in game.
-* A player file is written only after the chunks of the player's region reach the disk, so a crash cannot delete an item the player just put in a chest.
-* `save-all flush` returns only when the world is on disk, and leaves a marker file that backup scripts can check.
+* On three real regions, `.linear` files were an estimated 33% to 98% smaller than `.mca`.
+* The `.mca` files of a Linear world are **converted at the first start**. Older Linear files are read as they are.
+* Worlds can be converted back to `.mca`, and then the stock server jar works again.
+* A player file is written only after the chunks around the player are on disk, so a crash does not lose an item that was just put in a chest.
+* `save-all flush` returns when the world is on disk, and writes a marker that a backup script can check.
 
 ## v1 and v2 compared
 
@@ -67,123 +63,87 @@ These are medians of the storage code alone, without a server or players, and ea
 
 ## Compatibility
 
-* **Folia 26.3**: supported. On Folia 26.1.2, use the Horizon plugin; the 26.1.x fork is archived.
-* **CanvasMC 26.3**: supported.
-* **Horizon plugin 1.0.0**: one jar for Paper, Folia and CanvasMC 26.1 through 26.3. It adapts to the host and needs no server rebuild. [What is Horizon?](https://github.com/CraftCanvasMC/Horizon)
+| Your server | What to use |
+| --- | --- |
+| Folia 26.3 | The Folia fork, or the Horizon plugin |
+| CanvasMC 26.3 | The CanvasMC fork, or the Horizon plugin |
+| Paper 26.1 to 26.3 | The Horizon plugin |
+| Folia or CanvasMC 26.1 and 26.2 | The Horizon plugin |
 
-All three legs ship the same features: format, commands, permissions, config keys, startup conversion, and save/stop durability. The contract lives in `parity/capabilities.yml`, and a release is refused if any leg is missing a feature.
+The fork is a complete server jar. The plugin is one jar for all of these servers, and needs [Horizon](https://github.com/CraftCanvasMC/Horizon) to load it. All three have the same commands, permissions and settings.
 
 ## Quick start
 
-You don't need to compile anything. Every server type has a ready-to-run jar on the [GitHub Releases page](https://github.com/Ashu11-A/LinearMC/releases).
+> **Before you start:** LINEAR is the default format. The first start converts every `.mca` region of your worlds. Make a backup first.
 
-1. Install **Java 25** and check it with `java -version`.
-2. Download the jar for your server type (see Compatibility).
-3. If you already have worlds, stop the server and back up the whole server folder. Coming from an older LinearMC, read `docs/upgrade-kotlin.md`.
-4. Start the server with the Linear flag. The flag takes priority over the config files, so regions are written as Linear from the first boot and you don't have to boot, stop and edit configs first. On a brand-new server, accept the EULA, then start it again:
+1. Install **Java 25**. Check it with `java -version`.
+2. Stop your server with the `stop` command and copy the whole server folder to another place.
+3. If you already use LinearMC, read [Upgrading to 2.0.0](docs/upgrade-kotlin.md).
+4. Download the jar for your server from the [releases page](https://github.com/Ashu11-A/LinearMC/releases).
+5. Put it in place:
+   * **Fork:** use it instead of your server jar.
+   * **Plugin:** put it in the `plugins` folder of a server that already runs with Horizon.
+6. Start the server as you always do. For a fork:
 
    ```bash
-   java -Dlinearmc.format=LINEAR -jar <your-downloaded-jar> --nogui
+   java -Xmx4G -jar <your-downloaded-jar> --nogui
    ```
 
-5. After a save, new `.linear` files appear in the world folder.
-6. Run `/linearstats` or `/linear stats` in game to see compression figures.
+   A new server stops once and asks you to accept the EULA in `eula.txt`.
+7. Run `/linear stats` in game, or `linear stats` in the console. Each world has a line for every storage folder.
 
-To build from source, see the single build command in `CONTRIBUTING.md`.
+To install without converting anything yet, add `-Dlinearmc.format=ANVIL` before `-jar`. The [operator manual](release/OPERATOR-NOTES.md) shows how to convert one world at a time.
+
+## Settings
+
+The defaults fit most servers. These two are the ones you may want to change, in the config file or as a flag on the `java` command line:
+
+| Setting | Flag | Values | Default |
+| --- | --- | --- | --- |
+| `format` | `-Dlinearmc.format` | `LINEAR` or `ANVIL` | `LINEAR` |
+| `compression-level` | `-Dlinearmc.compression-level` | 1 to 22. **12 and above are unsafe** | `6` |
+
+A flag applies to every world and wins over the files. Changes need a restart. [Configuration](docs/configuration.md) has the file of each server and every other setting.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `/linearstats [filter]` | Live compression figures for every tracked folder, optionally filtered |
-| `/linear stats [world]` | Same figures, optionally limited to one world |
-| `/linear convert <world> --to-linear\|--to-mca [--from <layout>] [--level 1..22] [--threads N] [--execute\|--dry-run]` | Queues a world conversion job; dry-run is the default, `--execute` really converts |
-| `/linear queue list\|status\|pause\|resume\|cancel\|clear` | Manages background conversion jobs by id |
-| `/linear help` | Prints an in-game summary of the above |
+| `/linear stats [filter]`, `/linearstats [filter]` | Shows how the storage is doing |
+| `/linear convert <world> --to-linear` or `--to-mca` | Lists what a conversion would take. Add `--execute` to convert |
+| `/linear queue list` | Shows the conversion jobs. `status`, `pause`, `resume`, `cancel` and `clear` manage them |
+| `/linear help` | Shows a summary |
 
-Operators have every permission by default. Everyone else needs the exact node; `docs/commands.md` lists them.
+Operators can use all of them. [Commands](docs/commands.md) has every option and the permissions.
 
-## Startup parameters
+## Going back
 
-There are two JVM flags. Put them on the `java` command line before `-jar`. A valid flag overrides the matching config value. If a flag is misspelled, blank or missing, the config file decides. Changes take effect after a restart.
+Follow [Going back to the stock server](release/OPERATOR-NOTES.md#going-back-to-the-stock-server). In short: set the format to `ANVIL`, restart, convert every world with `--to-mca --execute`, check that nothing is left, and only then change the jar.
 
-| Parameter | Values | Effect |
-| --- | --- | --- |
-| `-Dlinearmc.format` | `LINEAR` or `ANVIL` (any case) | Format of every world. |
-| `-Dlinearmc.compression-level` | `1`–`22` | Compression of Linear files, overriding the config default of `6`. Levels `12` and above are unsafe. |
-
-Example:
-
-```bash
-java -Xmx4G -Dlinearmc.format=LINEAR -jar <your-downloaded-jar> --nogui
-```
-
-## Settings
-
-On the Folia fork, the `region-format` section of `paper-world-defaults.yml` holds the settings of the worlds, and each world can override them:
-
-```yaml
-region-format:
-  format: LINEAR
-  linear:
-    compression-level: 6
-```
-
-The same section of `paper-global.yml` holds the settings of the whole server, for example:
-
-```yaml
-region-format:
-  linear:
-    save-off-max-duration: 120
-    durable-player-data: true
-    coupled-save:
-      enabled: true
-      interval: 20
-```
-
-`format` takes `LINEAR` for compact files or `ANVIL` for normal files. The match is exact, so a misspelled value logs a warning and that world runs on Anvil. An existing Linear file stays Linear in an Anvil world until you convert it.
-
-`compression-level` accepts 1 to 22. Keep it at 6 unless you accept the risk, and never go to 12 or higher.
-
-The settings of the whole server control crash safety (see the next section). `save-off-max-duration` turns saving back on, with a warning to operators, when a `save-off` has lasted that many seconds; `0` disables the limit. CanvasMC and the Horizon plugin have their own files; `docs/configuration.md` lists them with the exact paths and every other key.
-
-## Crash safety
-
-A vanilla server saves the world and the players on separate timers. If it dies between the two saves, a player can come back with an inventory from after a move and a chest from before it, and the item is gone. LinearMC closes that gap:
-
-* With `coupled-save.enabled` (on by default), each region saves its chunks every `interval` seconds and keeps its players' files in memory until those chunks are on disk. Logout, `save-all` and a player leaving the region use the same order. A crash can still roll a player back a few seconds together with the world, and at worst duplicate an item moved just before it, but it does not lose one.
-* `save-all flush` waits until every region file is written, renamed and synced, then writes `<world>/linear-checkpoint/save-all.done`.
-* Player files (`.dat`, stats, advancements) are replaced with one atomic rename (`durable-player-data`), so a crash never leaves one half-written.
-* After each region rename the folder itself is synced, so a power cut cannot undo the rename. A zero-length region file is moved aside to `.corrupt-<ms>`, and an unreadable one is copied to `<dimension>/linear-conflicts/` before anything else touches it.
-
-The ordering holds within a region. It is not a transaction across regions, and `docs/limitations.md` lists the cases it does not cover.
-
-## Layouts
-
-LinearMC writes one layout, V3: a region is split into groups of 16 chunks, each compressed on its own with a checksum, so a small edit compresses little again. It reads V1, V2, V3, the files of the Pumpkin server, the older `.b_linear` files and `.mca`. An older Linear file is rewritten as V3 the first time one of its chunks changes. There is nothing to choose; `docs/concepts.md` explains the layouts.
-
-## Reverting
-
-You are never locked in, and the conversion commands handle reverting without any script:
-
-1. **Stop writing Linear.** Set the world's format back to `ANVIL` (on Horizon, `region-format.format: ANVIL` in `plugins/LinearMC/config.yml`), or start with `-Dlinearmc.format=ANVIL`. New regions go to `.mca`. Existing `.linear` files still load, and stay `.linear` until you convert them.
-2. **Convert the files back.** Run `/linear convert <world> --to-mca --execute` in game. Each file is converted and validated before it replaces the original. Without `--execute`, the command only reports what it would do. A region in use is skipped: restart and run it again.
-3. **Leave completely.** Once every world is back on `.mca` and the report shows nothing as SKIPPED or FAILED, swap in the stock server jar.
-
-Back up every world before you start, and keep the backup until players confirm the world is intact.
+A stock server cannot read `.linear` files. If you change the jar before you convert, it generates those chunks again.
 
 ## Safety and limits
 
-* The default compression level is **6**. Levels **12 and above are unsafe** and have caused chunk loss in testing.
-* Tools that read only `.mca` files cannot see chunks stored in `.linear` files.
-* A crash still loses the last few seconds of play, for the world and the players alike. A disk that fails, or a host without power-loss protection, can lose more. Keep backups.
+* **Keep backups.** A crash still loses the last seconds or minutes of changes, and a broken disk can lose more.
+* **Do not use compression level 12 or above.** In testing, the shutdown ran out of time and chunks were lost.
+* **Map tools and editors that read only `.mca` do not see the chunks in `.linear` files.**
+* **Never run two servers on the same world folder.**
+
+[Limitations](docs/limitations.md) says what a crash can lose, and what was not tested.
 
 ## Documentation
 
-* `docs/` covers concepts, settings, operations, limits, health checks and performance.
-* `docs/architecture.md` explains how the save path connects to the format.
-* `release/OPERATOR-NOTES.md` covers opting worlds out, rolling back and watching health.
-* `CONTRIBUTING.md` covers patches, ports and releases. Read it before you change build, format or release behavior.
+| Page | For |
+| --- | --- |
+| [Operator manual](release/OPERATOR-NOTES.md) | Installing, moving worlds, backups, going back, solving problems |
+| [Upgrading to 2.0.0](docs/upgrade-kotlin.md) | Coming from an older LinearMC |
+| [Configuration](docs/configuration.md) | Every setting |
+| [Commands](docs/commands.md) | Every command and permission |
+| [Observability](docs/observability.md) | The stats panel and the log lines |
+| [Limitations](docs/limitations.md) | What to know before you use it |
+| [FAQ](docs/FAQ.md) | Short answers |
+
+The [documentation index](docs/README.md) has the rest. To build from source or change the code, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits
 
