@@ -1,6 +1,8 @@
 package io.linearmc.layout
 
 import com.github.luben.zstd.Zstd
+import io.linearmc.region.SMALL
+import io.linearmc.region.allocated
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.IOException
@@ -58,6 +60,19 @@ class SwapReaderTest {
 	fun wrongSectorBoundsUseMaster() {
 		for (at in longArrayOf(-1, 5, swap.size - 3L, Long.MAX_VALUE)) check(old + new + (0 to old.getValue(0)), read(master, edit(0, at, null)))
 		for (size in longArrayOf(-1, 0, 4, Long.MAX_VALUE)) check(old + new + (0 to old.getValue(0)), read(master, edit(0, null, size)))
+	}
+
+	@Test
+	fun claimedSizeIsNotAllocated() {
+		val at = ByteBuffer.wrap(swap).getLong(21).toInt()
+		for (length in listOf(-1, 0, 15, MAX_CHUNK, MAX_CHUNK + 16, MAX_CHUNK + 17, Int.MAX_VALUE)) {
+			val copy = swap.clone().also { ByteBuffer.wrap(it).putInt(at, length) }
+			assertTrue(allocated { check(old + new + (0 to old.getValue(0)), read(master, copy)) } < SMALL, "sector of $length")
+		}
+		for (length in listOf(-1, 15, MAX_CHUNK + 17, Int.MAX_VALUE)) {
+			val copy = master.copyOf(18) + Zstd.compress(ByteArray(8192).also { ByteBuffer.wrap(it).putInt(length) })
+			assertTrue(allocated { assertThrows(IOException::class.java) { read(copy, null) } } < SMALL, "master chunk of $length")
+		}
 	}
 
 	// A swap left by an older run must not bring back chunks that the master has newer.

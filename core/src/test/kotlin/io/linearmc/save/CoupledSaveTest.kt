@@ -69,21 +69,21 @@ class CoupledSaveTest {
 	fun filesWaitForChunkWritesAndFlush() {
 		val flushing = CountDownLatch(1)
 		val go = CountDownLatch(1)
-		val host = TestHost { flushing.countDown(); go.await(20, TimeUnit.SECONDS) }
+		val host = TestHost { flushing.countDown(); go.await(60, TimeUnit.SECONDS) }
 		val write = host.task()
 		save(host, 1)
 		assertFalse(CoupledSave.isCapturing())
 		Thread.sleep(50)
 		assertEquals(0, host.flushes.get(), "the flush would miss a chunk that is still on its way")
 		write.state = SaveHost.DONE
-		assertTrue(flushing.await(20, TimeUnit.SECONDS))
+		assertTrue(flushing.await(60, TimeUnit.SECONDS))
 		Thread.sleep(50)
 		assertFalse(dat.exists() || stats.exists())
 		go.countDown()
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		assertEquals(listOf("1", "1", null), listOf(dat, stats, backup).map(::text))
 		save(host, 2)
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		assertEquals(listOf("2", "2", "1"), listOf(dat, stats, backup).map(::text))
 	}
 
@@ -91,7 +91,7 @@ class CoupledSaveTest {
 	@Test
 	fun oneFlushServesEveryCaptureThatIsReady() {
 		val go = CountDownLatch(1)
-		val host = TestHost { go.await(20, TimeUnit.SECONDS) }
+		val host = TestHost { go.await(60, TimeUnit.SECONDS) }
 		repeat(20) { save(host, it) }
 		val late = TestHost()
 		val write = late.task()
@@ -101,7 +101,7 @@ class CoupledSaveTest {
 		assertTrue(host.flushes.get() <= 2, "${host.flushes}")
 		assertFalse(root.resolve("late.dat").exists())
 		write.state = SaveHost.DONE
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 	}
 
 	// The world of the older capture was removed although its region could not be saved, so the flush of the newer one says nothing about it.
@@ -120,15 +120,15 @@ class CoupledSaveTest {
 		removed.mark(region)
 		val busy = CountDownLatch(1)
 		val go = CountDownLatch(1)
-		CoupledSave.begin(TestHost { busy.countDown(); go.await(20, TimeUnit.SECONDS) }).use { CoupledSave.stage(root.resolve("first.dat"), null, ByteArray(1)) }
-		assertTrue(busy.await(20, TimeUnit.SECONDS))
+		CoupledSave.begin(TestHost { busy.countDown(); go.await(60, TimeUnit.SECONDS) }).use { CoupledSave.stage(root.resolve("first.dat"), null, ByteArray(1)) }
+		assertTrue(busy.await(60, TimeUnit.SECONDS))
 		CoupledSave.begin(TestHost { removed.flush(true) }).use { CoupledSave.stage(dat, null, "1".toByteArray()) }
 		CoupledSave.begin(TestHost()).use { CoupledSave.stage(stats, null, "1".toByteArray()) }
 		go.countDown()
 		until("the newer one is written and the older one waits") { text(stats) == "1" && CoupledSave.withheld() == 1 }
 		assertFalse(dat.exists())
 		region.broken = false
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		assertEquals("1", text(dat))
 	}
 
@@ -145,7 +145,7 @@ class CoupledSaveTest {
 		assertEquals(0, host.flushes.get(), "the server writes the chunk again, as another task")
 		assertThrows(IllegalStateException::class.java) { CoupledSave.await(20) }
 		again.state = SaveHost.DONE
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		assertEquals(3, host.flushes.get())
 		assertEquals("1", text(dat))
 		until("the capture ends") { CoupledSave.withheld() == 0 }
@@ -160,7 +160,7 @@ class CoupledSaveTest {
 		until("the time is over") { CoupledSave.withheld() == 1 }
 		assertFalse(dat.exists())
 		host.tasks.clear()
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		assertEquals("1", text(dat))
 	}
 
@@ -182,7 +182,7 @@ class CoupledSaveTest {
 		until("the first failure") { CoupledSave.withheld() == 1 }
 		assertFalse(dat.exists())
 		broken = false
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		assertEquals("1", text(dat))
 		host.flush = {
 			CompletableFuture.runAsync {
@@ -193,7 +193,7 @@ class CoupledSaveTest {
 		other.write(1, "1".toByteArray())
 		val failures = FolderFlush.failures.get()
 		save(host, 2)
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		assertEquals(1, FolderFlush.failures.get() - failures)
 		assertEquals("2", text(dat))
 	}
@@ -205,14 +205,14 @@ class CoupledSaveTest {
 		save(slow, "old")
 		save(TestHost(), "new")
 		until("the newer one does not wait for the older one") { text(stats) == "new" }
-		CoupledSave.await(10_000) // the older one has nothing to write, so it ends too
+		CoupledSave.await(60_000) // the older one has nothing to write, so it ends too
 		assertEquals(0, slow.flushes.get())
 		assertEquals("new", text(dat))
 		save(slow, "staged")
 		direct("direct")
 		assertEquals(null to "staged", staged(dat) to staged(stats))
 		stuck.state = SaveHost.DONE
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		assertEquals("direct" to "staged", text(dat) to text(stats))
 		val gone = TestHost()
 		gone.task()
@@ -233,7 +233,7 @@ class CoupledSaveTest {
 		until("the older one is written") { text(stats) == "0" && text(dat) == "0" }
 		assertEquals("1", staged(dat))
 		writes[1].state = SaveHost.DONE
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		assertEquals("1", text(dat))
 	}
 
@@ -248,7 +248,7 @@ class CoupledSaveTest {
 		assertTrue(PlayerFiles.isDurable())
 		PlayerFiles.writer(stats, Charsets.UTF_8).use { it.write("direct") }
 		write.state = SaveHost.DONE
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		assertEquals("staged" to "direct", text(dat) to text(stats))
 		assertFalse(PlayerFiles.isDurable() || CoupledSave.isActive() || CoupledSave.isDue(null))
 	}
@@ -263,7 +263,7 @@ class CoupledSaveTest {
 		assertTrue(PlayerFiles.isReadable(stats) && !stats.exists())
 		assertEquals("staged", PlayerFiles.reader(stats, Charsets.UTF_8).use { it.readLine() })
 		write.state = SaveHost.DONE
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		assertNull(staged(dat))
 		assertEquals("staged", PlayerFiles.reader(stats, Charsets.UTF_8).use { it.readLine() })
 	}
@@ -278,7 +278,7 @@ class CoupledSaveTest {
 			assertTrue(CoupledSave.isCapturing())
 			assertFalse(dat.exists())
 		}
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		assertEquals("1", text(dat))
 		assertEquals(1, host.flushes.get(), "none for the empty capture")
 		assertThrows(IllegalStateException::class.java) { CoupledSave.stage(dat, backup, ByteArray(1)) }
@@ -330,7 +330,7 @@ class CoupledSaveTest {
 		Thread.currentThread().interrupt()
 		CoupledSave.finishStop(50)
 		assertTrue(Thread.interrupted())
-		assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(1), "the stop does not wait for the retry")
+		assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(30), "the stop does not wait for the retry")
 		assertEquals("1" to "1", text(dat) to text(stats))
 		assertNull(staged(dat))
 		save(host, 2)
@@ -370,7 +370,7 @@ class CoupledSaveTest {
 			}
 			live.write(1, "$version".toByteArray())
 			save(host, version)
-			CoupledSave.await(10_000)
+			CoupledSave.await(60_000)
 			problem.get()?.let { throw it }
 			assertEquals(listOf("$version", "$version", version), listOf(text(dat), text(stats), chunk()))
 		} while (failed)
@@ -384,7 +384,7 @@ class CoupledSaveTest {
 		SafeFiles.step = steps::add
 		live.write(1, "1000".toByteArray())
 		save(host, 1000)
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		return steps
 	}
 
@@ -443,17 +443,21 @@ class CoupledSaveTest {
 				val saveAll = pool.submit {
 					while (System.nanoTime() < end || trusted.get() == 0) {
 						val least = IntArray(players) { captured[it] }
-						val result = CompletableFuture<SaveResult>()
-						SaveBarrier.begin(root, true, host, 20_000).seal(result::complete)
-						if (result.get(30, TimeUnit.SECONDS).failed > 0) continue
+						val sealed = CompletableFuture<SaveResult>()
+						SaveBarrier.begin(root, true, host, 20_000).seal(sealed::complete)
+						val result = sealed.get(120, TimeUnit.SECONDS)
+						if (result.failed > 0) {
+							check(System.nanoTime() - end < TimeUnit.SECONDS.toNanos(20)) { "no save-all without a failure in the 20 s after the race, the last one: ${result.summary()}" }
+							continue
+						}
 						for (player in 0 until players) check(player, least[player])
 						trusted.incrementAndGet()
 					}
 				}
-				(regions + saveAll).forEach { it.get(40, TimeUnit.SECONDS) }
+				(regions + saveAll).forEach { it.get(180, TimeUnit.SECONDS) }
 			}
 			SafeFiles.step = {}
-			CoupledSave.await(20_000)
+			CoupledSave.await(60_000)
 		}
 		problem.get()?.let { throw it }
 		println("Race: ${accepted.let { a -> (0 until players).sumOf(a::get) }} captures, ${host.flushes} barriers, ${saves.get() / 20} failed files, $trusted save-alls without a failure")

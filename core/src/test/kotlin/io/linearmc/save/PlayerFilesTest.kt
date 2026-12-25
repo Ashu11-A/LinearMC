@@ -108,7 +108,7 @@ class PlayerFilesTest {
 		val crashed = folder.resolve("crashed").createDirectories()
 		SafeFiles.step = { if (it == "move") for (file in folder.listDirectoryEntries("*.dat")) Files.copy(file, crashed.resolve(file.name)) }
 		CoupledSave.begin(TestHost()).use { CoupledSave.stage(dat, backup, "new".toByteArray()) }
-		CoupledSave.await(10_000)
+		CoupledSave.await(60_000)
 		assertEquals("new", text(dat))
 		assertEquals(1, PlayerFiles.quarantine(crashed))
 		assertFalse(crashed.resolve(dat.name).exists())

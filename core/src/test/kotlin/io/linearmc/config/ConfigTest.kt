@@ -155,6 +155,48 @@ class ConfigTest {
 		)
 	}
 
+	@Test
+	fun `every layout of a world folder finds its values`() {
+		val names = mapOf(
+			"/srv/world" to "world", "/srv/world_nether/DIM-1" to "minecraft:the_nether", "/srv/world_the_end/DIM1" to "minecraft:the_end",
+			"/srv/world/dimensions/minecraft/overworld" to "minecraft:overworld", "/srv/world/dimensions/myplugin/arena/one" to "myplugin:arena/one",
+		)
+		for ((dimension, name) in names) {
+			publish(mapOf(name to WorldValues("LINEAR", 9, null)))
+			for (folder in listOf("", "/region", "/entities", "/poi")) assertEquals(Format.LINEAR to 9, Path.of(dimension + folder).let { Config.format(it) to Config.level(it) }, dimension + folder)
+			assertEquals(Format.ANVIL, Config.format(Path.of("/srv/other/region")))
+		}
+	}
+
+	@Test
+	fun `each message has its exact text`() {
+		publish(mapOf("a" to WorldValues("linear", null, null))) { level = 23; flushSeconds = 0; compressionWorkers = -1; longDistanceMatching = -2 }
+		assertEquals(
+			listOf(
+				"[region-format] linear.compression-level must be 1-22, got 23. Falling back to 6.",
+				"[region-format] Unknown region format, expected ANVIL, LINEAR or B_LINEAR. Falling back to ANVIL.",
+				"[region-format] linear.flush-frequency must be >= 1, got 0. Falling back to 10.",
+				"[region-format] linear.compression-workers must be >= 0, got -1. Falling back to 0.",
+				"[region-format] linear.long-distance-matching must be >= 0, got -2. Falling back to 0.",
+			),
+			lines,
+		)
+		lines.clear()
+		System.setProperty("linearmc.format", "linear")
+		System.setProperty("linearmc.compression-level", "99") // not a level, so the file counts
+		publish { format = "ANVIL"; level = 3 }
+		Config.world(Path.of("/srv/world"), WorldValues("LINEAR", 9, null))
+		assertEquals(
+			listOf(
+				"[region-format] sysprop linearmc.format=linear overrides file ANVIL -> effective LINEAR (server)",
+				"[region-format] sysprop linearmc.compression-level=99 overrides file 3 -> effective 3 (server)",
+				"[region-format] sysprop linearmc.format=linear overrides file LINEAR -> effective LINEAR (world)",
+				"[region-format] sysprop linearmc.compression-level=99 overrides file 9 -> effective 9 (world)",
+			),
+			lines,
+		)
+	}
+
 	// The next two tests compare with the Java core, and go away together with linear-core.
 	@Test
 	fun `the Java core gives the same values and override lines`() {

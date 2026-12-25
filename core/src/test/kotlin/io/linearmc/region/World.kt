@@ -1,9 +1,12 @@
 package io.linearmc.region
 
+import com.sun.management.ThreadMXBean
+import io.linearmc.flush.FolderFlush
 import io.linearmc.layout.BucketLayout
 import io.linearmc.layout.Golden
 import io.linearmc.layout.Layout
 import io.linearmc.layout.RegionImage
+import java.lang.management.ManagementFactory
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -56,4 +59,24 @@ internal fun same(before: Map<String, ByteArray>, after: Map<String, ByteArray>)
 
 internal fun save(path: Path, image: RegionImage) = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use {
 	BucketLayout.write(it, image.grid, image.frames, image.hashes)
+}
+
+// Undoes what a test changed for the whole process, also when it failed. A folder with a region that can never be saved would stay registered,
+// and every later flush of all folders would count its failure.
+internal fun resetGlobals() {
+	SafeFiles.step = {}
+	LinearRegion.marker = LinearRegion.TRACK
+	FolderFlush.setListener { _, _, _ -> }
+	for (name in listOf("folders", "aliases")) (FolderFlush::class.java.getDeclaredField(name).apply { isAccessible = true }.get(null) as MutableMap<*, *>).clear()
+}
+
+// Far below any size that a damaged file claims in the tests.
+internal const val SMALL = 16L shl 20
+
+// Bytes that action allocates on this thread.
+internal fun allocated(action: () -> Unit): Long {
+	val threads = ManagementFactory.getThreadMXBean() as ThreadMXBean
+	val before = threads.currentThreadAllocatedBytes
+	action()
+	return threads.currentThreadAllocatedBytes - before
 }

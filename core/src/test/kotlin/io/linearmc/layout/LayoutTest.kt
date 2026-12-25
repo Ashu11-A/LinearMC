@@ -2,6 +2,8 @@ package io.linearmc.layout
 
 import com.github.luben.zstd.Zstd
 import com.github.luben.zstd.ZstdOutputStream
+import io.linearmc.region.SMALL
+import io.linearmc.region.allocated
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.IOException
@@ -159,6 +161,34 @@ class LayoutTest {
 		for (bomb in listOf(frame, Zstd.compress(payload))) assertTrue(
 			assertThrows(IOException::class.java) { ZstdWorker.use { it.inflate(bomb, 1 shl 20) } }.message!!.contains("over"),
 		)
+	}
+
+	// Pumpkin stores 64 bits. A time that does not fit must not turn into an old one.
+	@Test
+	fun pumpkinTimeIsCapped() {
+		for ((time, seconds) in mapOf(77L to 77, Int.MAX_VALUE.toLong() to Int.MAX_VALUE, (1L shl 31) to Int.MAX_VALUE, (1L shl 40) + 5 to Int.MAX_VALUE, -1L to Int.MAX_VALUE)) {
+			val frame = Zstd.compress(ByteBuffer.allocate(13).putInt(1).putLong(time).put(10).array())
+			assertEquals(seconds, BucketCodec.decode(frame, BucketLayout.PUMPKIN, 32).times[0], "$time")
+		}
+	}
+
+	// The hash of the frame is right, so only the check of each length can refuse it.
+	@Test
+	fun claimedChunkLength() {
+		for (length in listOf(-1, 1, 8, 1000, MAX_CHUNK + 8, MAX_CHUNK + 9, Int.MAX_VALUE)) {
+			val frame = Zstd.compress(ByteBuffer.allocate(32).putInt(length).array())
+			val used = allocated { assertThrows(IOException::class.java, { BucketCodec.decode(frame, BucketLayout.V3, 32) }, "length $length") }
+			assertTrue(used < SMALL, "length $length: $used bytes")
+		}
+		val file = Golden.bytes("v1/r.-1.0.linear")
+		for (length in listOf(-1, MAX_CHUNK + 1, Int.MAX_VALUE)) {
+			val raw = Zstd.decompress(file.copyOfRange(32, file.size - 8), 1 shl 20).also { ByteBuffer.wrap(it).putInt(0, length) }
+			val frame = Zstd.compress(raw)
+			val copy = file.copyOf(32) + frame + file.copyOfRange(file.size - 8, file.size)
+			ByteBuffer.wrap(copy).putInt(20, frame.size)
+			val used = allocated { assertTrue("invalid size" in assertThrows(IOException::class.java) { LayoutReader.parse(copy, -1, 0) }.message!!) }
+			assertTrue(used < SMALL, "V1 size $length: $used bytes")
+		}
 	}
 
 	private fun refuse(what: String, path: String, file: ByteArray) {

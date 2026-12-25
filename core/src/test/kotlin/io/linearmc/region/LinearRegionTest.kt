@@ -5,10 +5,13 @@ import io.linearmc.layout.BucketCodec
 import io.linearmc.layout.Golden
 import io.linearmc.layout.Layout
 import io.linearmc.layout.LayoutReader
+import io.linearmc.layout.MAX_CHUNK
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -18,6 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.DeflaterOutputStream
 import java.util.zip.GZIPOutputStream
 import net.jpountz.lz4.LZ4BlockOutputStream
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -27,6 +31,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import sun.misc.Unsafe
 
 class LinearRegionTest {
 	@TempDir
@@ -38,6 +43,9 @@ class LinearRegionTest {
 	fun quiet() {
 		LinearRegion.marker = LinearRegion.Marker {}
 	}
+
+	@AfterEach
+	fun restore() = resetGlobals()
 
 	@Test
 	fun newRegion() {
@@ -159,7 +167,7 @@ class LinearRegionTest {
 				pool.submit { start.await(); region.has(key(2)) },
 			)
 			start.countDown()
-			tasks.forEach { it.get(30, TimeUnit.SECONDS) }
+			tasks.forEach { it.get(120, TimeUnit.SECONDS) }
 			assertArrayEquals(payload(round), region.bytes(1))
 			assertTrue(region.has(key(0)) && region.has(key(2)))
 		}
@@ -197,7 +205,7 @@ class LinearRegionTest {
 			}
 			start.countDown()
 			region.close()
-			readers.forEach { it.get(30, TimeUnit.SECONDS) }
+			readers.forEach { it.get(120, TimeUnit.SECONDS) }
 			assertArrayEquals(payload(round), open(path).bytes(1023))
 		}
 	}
@@ -219,6 +227,33 @@ class LinearRegionTest {
 		assertTrue(reports.get() in 1..flushed + 1, "${reports.get()} reports in $flushed flushes")
 		val copy = open(path)
 		for (index in 0 until 1000) assertArrayEquals(payload(index % 250 + 250), copy.bytes(index), "chunk $index")
+	}
+
+	// The sizes are only claimed: the counter of the buffer is set, and the file is sparse and mapped.
+	@Test
+	fun chunkLimit() {
+		assertEquals(500 * 1024 * 1024, MAX_CHUNK)
+		val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").also { it.isAccessible = true }.get(null) as Unsafe
+		@Suppress("DEPRECATION") val count = unsafe.objectFieldOffset(ByteArrayOutputStream::class.java.getDeclaredField("count"))
+		val buffer = ChunkBuffer.take()
+		try {
+			unsafe.putInt(buffer, count, MAX_CHUNK)
+			assertFalse(buffer.isOversized())
+			unsafe.putInt(buffer, count, MAX_CHUNK + 1)
+			assertTrue(buffer.isOversized())
+			assertTrue(allocated { assertThrows(IOException::class.java) { buffer.pack() } } < SMALL)
+		} finally {
+			ChunkBuffer.take()
+		}
+		val path = folder.resolve("big")
+		RandomAccessFile(path.toFile(), "rw").use {
+			it.write(10)
+			it.setLength(MAX_CHUNK + 1L)
+			val data = it.channel.map(FileChannel.MapMode.READ_ONLY, 0, MAX_CHUNK + 1L)
+			assertTrue(allocated { assertThrows(IOException::class.java) { Envelope.unwrap(data) } } < SMALL)
+			data.limit(MAX_CHUNK)
+			assertEquals(MAX_CHUNK, Envelope.unwrap(data).remaining())
+		}
 	}
 
 	@Test

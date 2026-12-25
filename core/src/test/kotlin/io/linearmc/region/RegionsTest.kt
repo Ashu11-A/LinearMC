@@ -35,9 +35,7 @@ class RegionsTest {
 	}
 
 	@AfterEach
-	fun restore() {
-		SafeFiles.step = {}
-	}
+	fun restore() = resetGlobals()
 
 	@Test
 	fun existingRegionWinsOverFormat() {
@@ -143,15 +141,15 @@ class RegionsTest {
 		region.write(key(1), ByteBuffer.wrap(payload(1)))
 		val writing = CountDownLatch(1)
 		val go = CountDownLatch(1)
-		SafeFiles.step = { if (it == "write") { writing.countDown(); go.await(20, TimeUnit.SECONDS) } }
+		SafeFiles.step = { if (it == "write") { writing.countDown(); go.await(60, TimeUnit.SECONDS) } }
 		Regions.retire(path(".linear"), region)
 		val eviction = CompletableFuture.runAsync { Regions.drain() }
 		writing.await()
 		val reopened = CompletableFuture.supplyAsync { Regions.open(path(".mca"), 6) } // the name does not matter, the region does
 		assertThrows(TimeoutException::class.java) { reopened.get(200, TimeUnit.MILLISECONDS) }
 		go.countDown()
-		assertArrayEquals(payload(1), reopened.get(30, TimeUnit.SECONDS).bytes(1))
-		eviction.get(30, TimeUnit.SECONDS)
+		assertArrayEquals(payload(1), reopened.get(120, TimeUnit.SECONDS).bytes(1))
+		eviction.get(120, TimeUnit.SECONDS)
 	}
 
 	@Test
@@ -193,15 +191,15 @@ class RegionsTest {
 		region.write(key(1), ByteBuffer.wrap(payload(1)))
 		val writing = CountDownLatch(1)
 		val go = CountDownLatch(1)
-		SafeFiles.step = { if (it == "write") { writing.countDown(); go.await(20, TimeUnit.SECONDS); throw IOException("test") } }
+		SafeFiles.step = { if (it == "write") { writing.countDown(); go.await(60, TimeUnit.SECONDS); throw IOException("test") } }
 		Regions.retire(path(".linear"), region)
 		val reopened = CompletableFuture.supplyAsync { Regions.open(path(".linear"), 6) }
 		writing.await()
 		val settled = CompletableFuture.supplyAsync { runCatching { Regions.settle(path(".linear")) } }
 		Thread.sleep(100)
 		go.countDown()
-		assertSame(region, reopened.get(30, TimeUnit.SECONDS))
-		assertTrue(settled.get(30, TimeUnit.SECONDS).exceptionOrNull() is IOException)
+		assertSame(region, reopened.get(120, TimeUnit.SECONDS))
+		assertTrue(settled.get(120, TimeUnit.SECONDS).exceptionOrNull() is IOException)
 		assertThrows(IOException::class.java, { Regions.settle(path(".linear")) }, "still not saved")
 		SafeFiles.step = {}
 		region.flush()

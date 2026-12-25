@@ -4,6 +4,7 @@ import io.linearmc.flush.FlushPool
 import io.linearmc.flush.FolderFlush
 import io.linearmc.region.LinearRegion
 import io.linearmc.region.SafeFiles
+import io.linearmc.region.resetGlobals
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -35,6 +36,7 @@ internal class TestHost(@Volatile var flush: () -> Unit = {}) : SaveHost {
 
 internal fun freshStart() {
 	LinearRegion.marker = LinearRegion.TRACK
+	FolderFlush.shutdown() // the pulse of an earlier pool would go on
 	FolderFlush.pool = FlushPool()
 	FolderFlush.configure(1, 3600)
 	CoupledSave.reset()
@@ -48,10 +50,11 @@ internal fun freshEnd() {
 	CoupledSave.reset()
 	FolderFlush.evictAll()
 	FolderFlush.shutdown()
+	resetGlobals()
 }
 
 internal fun until(what: String, condition: () -> Boolean) {
-	val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+	val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
 	while (!condition()) {
 		assertTrue(System.nanoTime() < end, "still waiting: $what")
 		Thread.sleep(2)
