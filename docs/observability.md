@@ -36,7 +36,7 @@ These appear only when they are above 0:
 | `o1` | `oversized=1` | Chunks that were refused because they are over 500 MiB |
 | | `coupled-withheld=1` | Coupled saves whose player files wait because the chunks cannot be written |
 
-<!-- TODO(E5, server-smoke.sh on the Canvas fork): confirm the hit counter on a running CanvasMC fork. -->
+
 
 The numbers count from the start of the server. A world on `ANVIL` has lines too, with `na` and `never`, because only Linear files are measured. Before the server has looked for any region, the panel says `linearstats: no Linear folders tracked (no linear I/O yet).`
 

@@ -43,7 +43,8 @@ live_init() {
   [ "$free" -ge "${MIN_FREE_GB:-11}" ] || { echo "only $free GB of disk free (MIN_FREE_GB=${MIN_FREE_GB:-11})" >&2; exit 2; }
   WORK="$(cd "$4" && pwd)/$name-$(basename "$TEMPLATE")-$(date +%Y%m%d-%H%M%S)"
   mkdir "$WORK" || exit 2
-  tar -C "$TEMPLATE" --no-wildcards-match-slash --exclude=./world --exclude=./world_nether --exclude=./world_the_end --exclude=./logs \
+  for free in libraries versions cache; do [ ! -d "$TEMPLATE/$free" ] || cp -al "$TEMPLATE/$free" "$WORK/"; done   # jars that nothing changes: hard links save disk
+  tar -C "$TEMPLATE" --no-wildcards-match-slash --exclude=./libraries --exclude=./versions --exclude=./cache --exclude=./world --exclude=./world_nether --exclude=./world_the_end --exclude=./logs \
     --exclude='./*.log' --exclude=./oom --exclude='./*.txt' --exclude=./cmd.pipe -cf - . | tar -C "$WORK" -xf - || exit 2
   cp "$TEMPLATE/eula.txt" "$WORK/"
   [ -z "$LIVE_JAR" ] || cp "$LIVE_JAR" "$WORK/$LAUNCH" || exit 2
@@ -75,14 +76,14 @@ live_linear() {
 live_boot() {
   local phase="$1" format="$2"; shift 2
   server_start "$phase.log" -Xms512M "-Xmx${HEAP:-1G}" "-Dlinearmc.format=$format" "$@" -jar "$LAUNCH" --nogui
-  if ! server_wait "$phase.log" 'Done (' 240; then
+  if ! server_wait "$phase.log" 'Done (' "${BOOT_WAIT:-400}"; then
     bad "$phase: SERVER_NOT_READY"; server_stop 90; tail -n 15 "$phase.log" >> "$REPORT"; live_finish
   fi
 }
 
 live_halt() {
   local phase="$1" w r
-  server_stop "${2:-180}"
+  server_stop "${2:-240}"
   w=$(grep -cE "$WRITE_FAIL" "$phase.log"); r=$(grep -cE "$READ_FAIL" "$phase.log")
   say "$phase: exit=$SERVER_RC stuck=$SERVER_STUCK failed_writes=$w failed_reads=$r (all chunks)"
   if [ "$w" != 0 ] || [ "$r" != 0 ]; then

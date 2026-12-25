@@ -19,7 +19,6 @@ Restart the server after a change. When a setting is in more than one place, thi
 | CanvasMC fork | `config/canvas-worlds.yml` for all worlds, `<dimension>/canvas-patch.yml` for one | `config/canvas-server.yml` |
 | Horizon plugin | `plugins/LinearMC/config.yml`, under `region-format` for all worlds and under `worlds` for one | the same file, under `region-format` |
 
-<!-- TODO(E5, live start of the Canvas fork): confirm the CanvasMC files on a running server. -->
 
 The forks ignore a setting of the whole server in a file of worlds. The Horizon plugin does not read the `paper-*.yml` and `canvas-*.yml` files at all.
 
@@ -167,7 +166,6 @@ These are the `.dat` files, the statistics and the advancements.
 3. Then it writes the player files.
 
 The same happens when a player quits or leaves a region, when a plugin calls `Player#saveData`, and with `save-all`. It replaces the periodic player save of the server (`player-auto-save`). When the server stops, player files are written after the last chunks.
-<!-- TODO(E5, player-order-session.sh): CanvasMC removes the players early in its stop; confirm there that the files wait. -->
 
 If the chunks cannot be saved, the player files keep waiting, and the log says `Coupled save: <n> player file(s) withheld`. [Observability](observability.md#log-lines) says what to do. [Limitations](limitations.md#what-a-crash-can-lose) says what this order protects.
 

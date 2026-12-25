@@ -132,7 +132,6 @@ LinearMC changes three commands of the server. Their permissions stay the same. 
 - `failed` counts what could not be saved. **Trust the save only when `failed` is 0 and the `id` is new.** Above 0, the command also reports a failure.
 
 The save fails when the disk takes too long. On Paper the limit is 20 seconds, and the server does not tick while it waits. On Folia and CanvasMC it is 60 seconds, and the server goes on.
-<!-- TODO(E5, save-barrier-smoke.sh on every host): confirm on real servers. -->
 
 `save-all` without `flush` returns earlier and writes no marker.
 

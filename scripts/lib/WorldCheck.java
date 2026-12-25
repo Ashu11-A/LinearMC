@@ -38,6 +38,7 @@ import net.linear.versions.RegionFormatDetector;
 public final class WorldCheck {
     private static final Pattern REGION = Pattern.compile("r\\.(-?\\d+)\\.(-?\\d+)\\.(mca|linear|b_linear)");
     private static final Pattern LEFTOVER = Pattern.compile(".*\\.(tmp|wip|part)$|.*\\.corrupt-.*|r\\..*\\.linear\\..+");
+    private static final List<String> listed = new ArrayList<>();
     private static int bad;
 
     public static void main(final String[] args) throws Exception {
@@ -96,6 +97,8 @@ public final class WorldCheck {
                         if (raw == null) continue;
                         chunk = nbt(raw);
                         chunks.merge(kind, 1, Integer::sum);
+                        listed.add(root.relativize(file.getParent()) + " " + x + " " + z + " " + Integer.toHexString(java.util.Arrays.hashCode(raw)) + " " + raw.length);
+                        if (kind.equals("entities")) entities((List<?>) chunk.get("Entities"), root.relativize(file.getParent()) + " " + x + " " + z);
                         checkPosition(kind, chunk, x, z);
                     } catch (final Exception e) {
                         bad(kind + " chunk " + x + "," + z + " in " + file.getFileName() + ": " + e);
@@ -126,8 +129,20 @@ public final class WorldCheck {
         }
         clear(work);
         Files.delete(work);
+        if (System.getProperty("list") != null) Files.write(Path.of(System.getProperty("list")), listed); // -Dlist=file: every stored chunk
         System.out.println("markers=" + found + "/" + total + " chunks=" + chunks + " files=" + layouts + " bad=" + bad);
         System.exit(bad == 0 ? 0 : 1);
+    }
+
+    /** Lists every entity with its passengers as "ENTITY uuid type folder x z". */
+    private static void entities(final List<?> all, final String where) {
+        if (all == null) return;
+        for (final Object o : all) {
+            final Map<?, ?> entity = (Map<?, ?>) o;
+            listed.add("ENTITY " + java.util.Arrays.toString((int[]) entity.get("UUID")).replace(" ", "") + " " + entity.get("id") + " " + where
+                + (entity.get("Item") instanceof final Map<?, ?> item ? " " + item.get("id") + "*" + item.get("count") + " age=" + entity.get("Age") : ""));
+            entities((List<?>) entity.get("Passengers"), where);
+        }
     }
 
     private static void bad(final String what) {

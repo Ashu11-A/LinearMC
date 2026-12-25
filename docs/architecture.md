@@ -137,8 +137,6 @@ A chunk that was unloaded just before a capture is covered. Moonrise registers i
 
 ## Server legs
 
-<!-- TODO(E5): the live tests of the CanvasMC fork have not run again on the Kotlin adapter. -->
-
 Every leg calls the adapter at the same points:
 
 | Point | What the adapter does |

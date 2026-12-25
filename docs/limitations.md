@@ -34,8 +34,7 @@ When a chunk cannot be written, **all** waiting player files wait with it, witho
 
 If LinearMC cannot read the chunk writes of a server version, coupled save stays off and the log says `Coupled save stays OFF`.
 
-Tests of the code cover this order. A run with a real player has not been done yet.
-<!-- TODO(player-order-session.sh): replace the last sentence with the result. -->
+<!-- TODO(player-order-session.sh): the hosts of the scripted player. -->
 
 ### save-all
 

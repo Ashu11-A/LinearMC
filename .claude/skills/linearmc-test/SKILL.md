@@ -37,6 +37,7 @@ options.
 | `newregion-smoke.sh` | New regions that leave the cache before their first flush |
 | `conflict-smoke.sh` | `.mca` and `.linear` of one region with different chunks: both files stay as they are |
 | `old-worlds-smoke.sh` (also the folder and jar of v1.4.0-release.2) | Worlds of the Java version open, take new chunks, and open there again |
+| `cross-smoke.sh` | A world of one server opened by another, and back, with every chunk and entity |
 | `kotlin-plugin-smoke.sh` | A plugin with its own Kotlin library works beside ours |
 | `player-order-session.sh` | Player files follow their chunks, with a person who plays: [player-order.md](player-order.md). Exit 3 is INCONCLUSIVE, never a PASS |
 
