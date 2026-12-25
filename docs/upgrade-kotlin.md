@@ -102,6 +102,6 @@ Not proved, with the test that has to show it:
 - The way back to `.mca`: TODO(revert-smoke.sh, on every host).
 - A plugin with its own Kotlin library beside LinearMC: TODO(kotlin-plugin-smoke.sh).
 - The order of player files and chunks with a real player: TODO(player-order-session.sh).
-- Real worlds. Regions and speed numbers are synthetic so far. No test is planned.
+- Real worlds on a running server. Speed was also measured on three real regions, without a server.
 - Heap use on a server with many regions open. No test is planned.
 - Long runs, network disks, and a power loss on real hardware. Crashes were only simulated, by failing each step of a save in a test.
