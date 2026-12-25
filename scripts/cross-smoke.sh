@@ -14,9 +14,9 @@ set -u
 ROOT_DIR="${5:-$LIVE_ROOT/proof/cross}"; START="$PWD"
 live_init cross-a "$1" "$2" "$ROOT_DIR"; A_DIR="$WORK"; A_LAUNCH="$LAUNCH"; A_REPORT="$REPORT"
 cd "$START" || exit 2
-live_init cross-b "$3" "$4" "$ROOT_DIR"; B_DIR="$WORK"; B_LAUNCH="$LAUNCH"; LIVE_EXTRA_WORK="$A_DIR"
+live_init cross-b "$3" "$4" "$ROOT_DIR"; B_DIR="$WORK"; B_LAUNCH="$LAUNCH"; export LIVE_EXTRA_WORK="$A_DIR"
 { grep -h sha256= "$A_REPORT"; for d in "$A_DIR" "$B_DIR"; do sha256sum "$d"/plugins/*.jar; done; } | tee -a "$REPORT"
-use() { if [ "$1" = a ]; then cd "$A_DIR" && LAUNCH="$A_LAUNCH"; else cd "$B_DIR" && LAUNCH="$B_LAUNCH"; fi || exit 2; OOM_DIR="$PWD/oom"; }
+use() { if [ "$1" = a ]; then cd "$A_DIR" && LAUNCH="$A_LAUNCH"; else cd "$B_DIR" && LAUNCH="$B_LAUNCH"; fi || exit 2; export OOM_DIR="$PWD/oom"; }
 hand_over() { rm -rf "$2/world"; mv "$1/world" "$2/world" && cp "$1"/markers.txt "$1"/list.txt "$2/" || exit 2; }
 AREAS=("3072 3072 3199 3199" "-3200 3072 -3073 3199" "5120 -5120 5247 -4993")
 FAR="-4736 -4736 -4609 -4609"

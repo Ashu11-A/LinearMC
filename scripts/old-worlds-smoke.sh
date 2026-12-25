@@ -27,9 +27,9 @@ live_init old-worlds-java "$3" "$4" "$ROOT_DIR"
 JAVA_DIR="$WORK"; JAVA_LAUNCH="$LAUNCH"; JAVA_REPORT="$REPORT"
 cd "$START" || exit 2
 live_init old-worlds "$1" "$2" "$ROOT_DIR"
-NEW_DIR="$WORK"; NEW_LAUNCH="$LAUNCH"; LIVE_EXTRA_WORK="$JAVA_DIR"
+NEW_DIR="$WORK"; NEW_LAUNCH="$LAUNCH"; export LIVE_EXTRA_WORK="$JAVA_DIR"
 grep -h 'sha256=' "$JAVA_REPORT" >> "$REPORT"
-use() { if [ "$1" = java ]; then cd "$JAVA_DIR" && LAUNCH="$JAVA_LAUNCH"; else cd "$NEW_DIR" && LAUNCH="$NEW_LAUNCH"; fi || exit 2; OOM_DIR="$PWD/oom"; }
+use() { if [ "$1" = java ]; then cd "$JAVA_DIR" && LAUNCH="$JAVA_LAUNCH"; else cd "$NEW_DIR" && LAUNCH="$NEW_LAUNCH"; fi || exit 2; export OOM_DIR="$PWD/oom"; }
 hand_over() { rm -rf "$2/world"; mv "$1/world" "$2/world" && cp "$1"/markers*.txt "$2/" || exit 2; }
 
 LOAD=("forceload add 3072 3072 3103 3087" "forceload add -3104 3072 -3073 3087" "forceload add 5120 -5120 5151 -5105")

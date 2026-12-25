@@ -47,6 +47,9 @@ kotlin {
 
 horizon { splitPluginSourceSets() }
 
+// Both builds prepare the same server files in the Gradle cache, and the second one fails while the first holds the lock.
+tasks.named("paperweightUserdevSetup") { dependsOn(gradle.includedBuild("adapter").task(":paperweightUserdevSetup")) }
+
 // The test applies the mixins like the tests of the adapter do.
 sourceSets.test {
 	kotlin.srcDir("../../../../adapter/src/test/kotlin/io/linearmc/server/mixinhost")
