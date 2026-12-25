@@ -437,8 +437,8 @@ jobs:
 
       - name: Check that the server carries the adapter
         # The fork build leaves a library out of the jar without a warning when it cannot tell where it came from.
-        if: matrix.server == 'folia'
-        run: python3 supplement/scripts/check-fork-jar.py fork/folia-server/build/libs/folia-{paperclip,bundler}-*.jar
+        if: matrix.server != 'horizon'
+        run: python3 supplement/scripts/check-fork-jar.py fork/${{ steps.layout.outputs.module }}/build/libs/${{ matrix.server }}-{paperclip,bundler}-*.jar
 
       - name: 'Build Horizon plugin (standalone project)'
         if: matrix.server == 'horizon'
