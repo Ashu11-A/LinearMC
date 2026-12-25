@@ -444,7 +444,7 @@ jobs:
         if: matrix.server == 'horizon'
         working-directory: supplement/versions/plugins/horizon/${{ matrix.version }}
         run: |
-          # Proven in-session (see docs/refactor/05-horizon/TEST-REPORT.md):
+          # Proven in-session (v1.0.0):
           # userdev build with pinned dev bundle; first builds the jar of
           # adapter/ (settings.gradle.kts includes it); outputs the mixin jar +
           # the Paper-half -plugin jar. Boot smokes stay manual (runServer

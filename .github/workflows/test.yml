@@ -5,7 +5,7 @@ name: test
 # release pipeline. The release pipeline (build.yml, owned by G2) keeps the
 # expensive jobs: full paperclip build, boot smokes, artifact upload, release
 # attach. This file owns fast validation only: static gates, unit suites,
-# config inventory. See TEST-NOTES.md (staging/wf-test) for the boundary.
+# config inventory.
 "on":
   push:
     branches: ['**']

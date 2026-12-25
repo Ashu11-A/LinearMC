@@ -12,8 +12,6 @@ oldest bundle with `api-version: 26.1`.
 
 ## v2.0.0-release.1
 
-<!-- Draft. TODO: set the date when the tag is made. TODO(E5): the CanvasMC fork does not use the adapter for storage and saving yet; every point about "every leg" needs it. -->
-
 LinearMC is rewritten in Kotlin. One core and one adapter serve the three
 legs, which keep only short calls inside the server classes. Worlds and
 configuration files work as they are. `docs/upgrade-kotlin.md` says what is
@@ -56,15 +54,25 @@ rewritten, how to make a backup first and how to go back.
 
 ### Fixed
 - A conversion never deletes a readable region file unless another file has
-  the same chunks. It used to compare only the number of chunks.
+  the same chunks. It used to compare only the number of chunks. When two files
+  of a region differ, the region is FAILED and both files stay. A startup
+  conversion then stops the server.
+- A conversion does not change a `.b_linear` or its `.swp`, and it leaves a
+  region that the server changes meanwhile for the next run. Its last line says
+  `NOT COMPLETE` when old files are left.
+- An empty source is moved to `.corrupt-<ms>` instead of being deleted.
 - While anything uses a region, there is one copy of it in memory. A region
-  dropped from the cache and opened again could be read from the old file, and
-  a chunk write that met the closed region was lost.
-  <!-- TODO(stoploss-smoke.sh, eviction-smoke.sh and newregion-smoke.sh with a cache of 4, on every host) -->
+  dropped from the cache and opened again could be read from the old file, a
+  new one could be taken for missing, and a chunk write that met the closed
+  region was lost.
 - A `.b_linear.swp` without its `.b_linear` is found and becomes a `.linear`
   file.
 - When a chunk is in a `.b_linear` and in its `.swp`, the newer one is used. A
   damaged copy in the `.swp` is replaced by the one in the `.b_linear`.
+- A damaged file that claims a false size no longer takes the memory it claims.
+- `format` takes any mix of upper and lower case everywhere. An unknown name
+  means ANVIL with a warning on every leg; the Folia fork took `LZMA` for
+  LINEAR.
 
 ### For plugin authors
 - `getTotals()` of the flush events returns `LinearStats.FolderSnapshot`
@@ -77,67 +85,6 @@ rewritten, how to make a backup first and how to go back.
   `org.lz4:lz4-java` 1.8.0 (CVE-2025-12183, CVE-2025-66566). The forks use the
   LZ4 of Minecraft, as before.
 - New: the Kotlin library 2.5.0, inside our jar under another package name.
-
-## Unreleased
-
-Fixes for paths that could lose or roll back chunks, on every leg unless
-noted. No new command, permission or config key.
-
-### B_LINEAR
-- After a crash between the `.swp` write and the master write, the next open
-  read the newer chunks but a clean close deleted them with the `.swp`. The
-  open now marks the region for a flush.
-- On open, the newer of the master and `.swp` copies of a chunk is used. An
-  old `.swp` beside a newer master no longer rolls chunks back.
-- A `.swp` sector whose payload hash is wrong is repaired from the master.
-  If the master has no copy, the `.swp` is copied to `linear-conflicts/`
-  before the open drops the chunk.
-- A compacted `.swp` is moved into place with its final sector table. A crash
-  right after the move could leave chunks at the wrong coordinates.
-- A master flush writes its data in blocks instead of byte by byte.
-
-### Conversion
-- Reading a `.b_linear` no longer changes, flushes or deletes its files, so a
-  conversion is safe beside a region the server has open.
-- A file already at the target path is no longer deleted when it fails
-  validation. An unreadable one moves to `linear-conflicts/` with its `.swp`
-  and `.mcc` files. A readable one is deleted only when the source holds the
-  same chunks; otherwise the pair is FAILED and both files stay.
-- A `.b_linear.swp` without its master at the target path follows the same
-  rule instead of being overwritten.
-- A `.b_linear` source with a damaged chunk that has no other copy is FAILED
-  and kept.
-- A Linear or B_LINEAR source that changes while it is converted is SKIPPED
-  and kept; the next run converts it.
-- A zero-length `.b_linear` source is moved to `.corrupt-<ms>`, not deleted.
-
-### Region cache
-- A chunk write that had already picked its region failed with
-  `LinearRegionFile is closed` when another thread evicted that region first.
-  During `stop` the last save of that chunk was lost. The write now waits for
-  the close, opens the region again and repeats. Reads and deletes do the same.
-- A read that ran while its region closed could report a stored chunk as
-  missing, or read memory the close had already freed. The close now waits
-  for running reads, and later reads go to the reopened region.
-- A background flush that met such a close was logged as failed although the
-  close had saved everything. It now waits and reports nothing.
-- Folia and CanvasMC forks: a region evicted from the cache and opened again
-  before its close ended could load the old file and later overwrite the
-  chunks of that close. The open now waits for the close of that region.
-- Horizon: a new region evicted before its first flush has no file until its
-  close ends. A chunk looked up in that window was taken for missing and
-  generated again, and a delete was lost. The lookup now waits for the close.
-- Folia and CanvasMC forks: a failed open no longer leaves the evicted region
-  unclosed.
-
-### Dependencies
-- LZ4 is now `at.yawk.lz4:lz4-java` 1.10.1 instead of `org.lz4:lz4-java` 1.8.0
-  (CVE-2025-12183, CVE-2025-66566). Existing files read as before.
-
-### Upgrade notes (behaviour changes)
-- Startup conversion now reports FAILED, which stops the server, when a
-  `.b_linear.swp` without its master holds chunks that differ from the
-  source. Both files stay. Compare them, then move one away and restart.
 
 ## v1.4.0-release.2
 
