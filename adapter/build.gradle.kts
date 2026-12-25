@@ -78,13 +78,23 @@ tasks.shadowJar {
 	exclude("META-INF/maven/**", "META-INF/versions/**", "META-INF/*.kotlin_module")
 }
 
+// In the jar of the tests, so that Mixin finds the service of the tests before its own, with the parts of ASM that a server does not have.
+val mixin = configurations.create("mixin") { isTransitive = false }
+dependencies {
+	mixin("net.fabricmc:sponge-mixin:0.17.3+mixin.0.8.7")
+	mixin("org.ow2.asm:asm-util:9.10.1")
+	mixin("org.ow2.asm:asm-analysis:9.10.1")
+}
+
 // The tests for the forks, which run them on their own server. They need the names of the renamed Kotlin library too, but not the hooks of the plugin.
 val testJar = tasks.register<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>("testJar") {
 	archiveClassifier = "tests"
 	from(sourceSets.test.map { it.output })
 	from("../core/src/test/resources") { include("golden/**") }
+	configurations = listOf(mixin)
 	relocate("kotlin", "io.linearmc.lib.kotlin")
 	exclude("io/linearmc/horizon/**", "mixins.linearmc.json", "META-INF/*.kotlin_module")
+	exclude("io/linearmc/server/ConfigFileTest*") // needs the sources of the plugin, and no server
 }
 
 // The build tools of the forks leave out a jar that is not in a Maven repository.

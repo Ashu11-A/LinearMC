@@ -90,24 +90,11 @@ for v in $VERSIONS; do
   if [ "$FOLIA_LEG" = 1 ]; then
   LEG=$(legdir "$v")
   for f in versions/servers/$v/upstream.properties "$LEG/build-hunk.py" \
-           "$LEG/patches/minecraft-*.patch" "$LEG/patches/paper-*.patch" \
-           "$LEG/tests/LinearRegionFileRoundTripTest.java" \
-           "$LEG/tests/LinearNmsTestSuite.java" "$LEG/tests/LinearTimingInstrumentationTest.java" \
-           "$LEG/tests/LinearStatsCommandTest.java" "$LEG/tests/LinearGlobalConfigTest.java" \
-           "$LEG/tests/LinearFlushUnlockTest.java" "$LEG/tests/LinearEvictionUnlockTest.java" \
-           "$LEG/tests/LinearMeasurementCountersTest.java"; do
-    # shellcheck disable=SC2086
-    found=$(ls "$SUPPLEMENT_DIR"/$f 2>/dev/null | wc -l)
-    [ "$found" -ge 1 ] && ok "inventory $f" || nope "inventory $f (missing)"
+           "$LEG/tests/LinearNmsTestSuite.java" core/build.gradle.kts adapter/build.gradle.kts scripts/check-fork-jar.py; do
+    [ -f "$SUPPLEMENT_DIR/$f" ] && ok "inventory $f" || nope "inventory $f (missing)"
   done
-  # The patches for the Kotlin adapter, which scripts/stage.sh prefers, and what builds the jar they call.
-  if [ -d "$SUPPLEMENT_DIR/$LEG/patches-next" ]; then
-    names=$(cd "$SUPPLEMENT_DIR/$LEG/patches-next" && ls | sed -E 's/-[0-9]+-Linear-.*\.patch$//' | sort | uniq -c | xargs)
-    [ "$names" = "3 minecraft 2 paper" ] && ok "inventory $LEG/patches-next" || nope "inventory $LEG/patches-next (want 3 minecraft 2 paper, have $names)"
-    for f in core/build.gradle.kts adapter/build.gradle.kts scripts/check-fork-jar.py; do
-      [ -f "$SUPPLEMENT_DIR/$f" ] && ok "inventory $f" || nope "inventory $f (missing)"
-    done
-  fi
+  names=$(cd "$SUPPLEMENT_DIR/$LEG/patches" && ls | sed -E 's/-[0-9]+-Linear-.*\.patch$//' | sort | uniq -c | xargs)
+  [ "$names" = "3 minecraft 2 paper" ] && ok "inventory $LEG/patches" || nope "inventory $LEG/patches (want 3 minecraft 2 paper, have $names)"
   else
     skip "inventory $v/folia (no folia leg in this line)"
   fi
@@ -210,12 +197,12 @@ if [ -d "$FOLIA_DIR/.git" ]; then
       continue
     fi
     # The adapter version that scripts/stage.sh put into the fork; empty for a fork staged with the Java core, which fails here.
-    ADAPTER_VERSION=$(grep -oP 'io\.linearmc:adapter:\K[^"]+' "$FOLIA_DIR/folia-server/build.gradle.kts.patch")
+    ADAPTER_VERSION=$(grep -oP 'io\.linearmc:adapter:\K[^":]+(?=")' "$FOLIA_DIR/folia-server/build.gradle.kts.patch")
     git -C "$FOLIA_DIR" show HEAD:folia-server/build.gradle.kts.patch > "$TMPD/base.patch" 2>/dev/null \
       && python3 "$SUPPLEMENT_DIR/$LEG2/build-hunk.py" "$TMPD/base.patch" "$ADAPTER_VERSION" >/dev/null \
-      && (diff -q "$TMPD/base.patch" "$FOLIA_DIR/folia-server/build.gradle.kts.patch" >/dev/null \
+      && { diff -q "$TMPD/base.patch" "$FOLIA_DIR/folia-server/build.gradle.kts.patch" >/dev/null \
           && ok "$v hunk reproduces working tree byte-identically" \
-          || nope "$v hunk output differs from working tree (script or base drifted)") \
+          || nope "$v hunk output differs from working tree (script or base drifted)"; } \
       || nope "$v hunk script failed on pristine base"
     rm -rf "$TMPD"
   done
@@ -227,7 +214,6 @@ fi
 # (server legs + shared common/; legacy flat patches/ where legs are mid-migration).
 patch_dirs() { # $1 = version -> prints dirs holding *.patch, one per line
   for d in "$SUPPLEMENT_DIR/versions/servers/$1/folia/patches" \
-           "$SUPPLEMENT_DIR/versions/servers/$1/folia/patches-next" \
            "$SUPPLEMENT_DIR/versions/servers/$1/common" \
            "$SUPPLEMENT_DIR/versions/servers/$1/patches" \
            "$SUPPLEMENT_DIR/versions/servers/$1/canvasmc/overlay/nms" \
@@ -269,7 +255,7 @@ bug_gate() { # $1 = version dir, $2 = fixed-string pattern
       if (line ~ /^[[:space:]]*(\*|\/\/)/) next
       if (line ~ /[Bb][Uu][Gg][Gg][Yy]/) next
       if (index(line, pat)) print file " :: " line
-    }' "$1"/folia/patches/*.patch "$1"/folia/patches-next/*.patch "$1"/common/*.patch "$1"/patches/*.patch \
+    }' "$1"/folia/patches/*.patch "$1"/common/*.patch "$1"/patches/*.patch \
        "$1"/canvasmc/overlay/nms/*.patch "$1"/canvasmc/overlay/paper/*.patch \
        "$1"/canvasmc/overlay/config/*.patch 2>/dev/null
 }

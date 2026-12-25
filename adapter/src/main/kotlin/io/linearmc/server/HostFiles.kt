@@ -13,6 +13,7 @@ import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -32,11 +33,11 @@ import org.slf4j.LoggerFactory
  * After a conversion to `.mca` the server has a file of its own, and an old [LinearFile] works on that one, see [Entry.use].
  */
 object HostFiles {
-	private const val STAGING = "new_" // what the upgrader puts before the name of a folder
 	private val LOG = LoggerFactory.getLogger("LinearMC")
 	private val regions = ConcurrentHashMap<Path, Entry>() // by path without extension, which a conversion can change
 	private val collected = ReferenceQueue<LinearRegion>()
 	private val evicted = ConcurrentLinkedQueue<LinearRegion>()
+	private const val STAGING = "new_" // what the upgrader puts before the name of a folder
 
 	/** The name of a region file in any format, with its coordinates in groups 1 and 2. */
 	@JvmField
@@ -106,12 +107,13 @@ object HostFiles {
 
 	// The upgrader recreates the regions of a folder in one beside it, which no world has in its configuration. There each region keeps its format.
 	private fun format(folder: Path, x: Int, z: Int): Format {
-		val name = "${folder.fileName}"
-		if (!name.startsWith(STAGING)) return Config.format(folder)
-		val origin = folder.resolveSibling(name.removePrefix(STAGING))
+		val origin = origin(folder)
+		if (origin == folder) return Config.format(folder)
 		val source = Regions.find(origin, x, z) ?: return Config.format(origin)
 		return if (isAnvil(source)) Format.ANVIL else Format.LINEAR
 	}
+
+	private fun origin(folder: Path): Path = folder.resolveSibling("${folder.fileName}".removePrefix(STAGING))
 
 	/** Whether a region has a file, where [path] is from [name]. Use it in place of [Files.exists], because a conversion may have moved the file just now. */
 	@JvmStatic
@@ -140,7 +142,7 @@ object HostFiles {
 				found = LinearFile(it, entry)
 				return@compute entry
 			}
-			val store = Regions.open(file, Config.level(folder))
+			val store = Regions.open(file, Config.level(origin(folder)))
 			if (store is LinearRegion) Entry(key, store.also { it.create() }).also { found = LinearFile(store, it) } else null.also { store.close() }
 		}
 		return found
@@ -214,6 +216,7 @@ object HostFiles {
 		if (!Files.exists(file)) return false
 		for (path in listOf(file, source)) regions[key(path)]?.get()?.let(::close)
 		Regions.release(source)
+		if (isAnvil(file)) moveExternals(file, source.parent)
 		Regions.swap(file, source)
 		return true
 	}
@@ -225,6 +228,15 @@ object HostFiles {
 		Regions.prepare(folder.toPath())
 		val regions = (folder.list() ?: return null).map(NAME::matcher).filter { it.matches() }.map { it.group(1).toInt() to it.group(2).toInt() }
 		return regions.distinct().mapNotNull { (x, z) -> Regions.find(folder.toPath(), x, z)?.toFile() }.toTypedArray()
+	}
+
+	// The chunks that are too big for an .mca file. The upgrader deletes its folder at the end, with those that are still there.
+	private fun moveExternals(region: Path, to: Path) {
+		val (x, z) = NAME.matcher("${region.fileName}").also { it.matches() }.run { group(1).toInt() to group(2).toInt() }
+		for (chunkX in x * 32..x * 32 + 31) for (chunkZ in z * 32..z * 32 + 31) {
+			val file = region.resolveSibling("c.$chunkX.$chunkZ.mcc")
+			if (Files.exists(file)) Files.move(file, to.resolve(file.fileName), StandardCopyOption.ATOMIC_MOVE)
+		}
 	}
 
 	private fun forget() {

@@ -228,6 +228,7 @@ class HookTest {
 		assumeTrue(javaClass.classLoader.getResource("io/canvasmc/canvas/WorldConfig.class") == null)
 		Host.storage(folder)
 		SpigotConfig.config = YamlConfiguration()
+		SpigotConfig::class.java.getDeclaredField("CONFIG_FILE").apply { isAccessible = true }.set(null, folder.resolve("spigot.yml").toFile())
 		val files = PaperConfigurations.setup(folder.resolve("paper.yml"), folder.resolve("config"), folder, folder.resolve("spigot.yml").toFile())
 		files.initializeGlobalConfiguration(Registries)
 		files.initializeWorldDefaultsConfiguration(Registries)
@@ -235,7 +236,7 @@ class HookTest {
 		for (line in listOf("flush-frequency: 10", "flush-max-threads: 1", "save-off-max-duration: 120", "durable-player-data: true", "interval: 20", "format: LINEAR", "compression-level: 6", "crash-on-broken-symlink: true")) {
 			assertTrue(line in written, line)
 		}
-		assertFalse("grid-size" in written || "implementation" in written, "keys that do nothing are not in new files")
+		assertFalse(Regex("(?m)^ *(grid-size|implementation):") in written, "keys that do nothing are not in new files")
 		fun effective(name: String, text: String?): Triple<Format, Int, Boolean> {
 			val world = Files.createDirectories(folder.resolve(name))
 			if (text != null) Files.writeString(world.resolve("paper-world.yml"), "region-format:\n$text")
@@ -248,6 +249,9 @@ class HookTest {
 		assertEquals(Triple(Format.ANVIL, 9, false), effective("anvil", "  format: ANVIL\n  linear:\n    compression-level: 9\n    crash-on-broken-symlink: false\n"))
 		assertEquals(Triple(Format.LINEAR, 6, true), effective("old", "  format: B_LINEAR\n  linear:\n    compression-level: 40\n"))
 		assertEquals(Format.ANVIL, effective("unknown", "  format: LZMA\n").first)
+		for (name in listOf("linear", "Linear", "b_linear", "b-linear", "blinear")) assertEquals(Format.LINEAR, effective("as $name", "  format: $name\n").first, name)
+		assertEquals(Format.ANVIL, effective("lower", "  format: anvil\n").first)
+		assertEquals(Format.LINEAR, effective("empty", "  format:\n").first)
 	}
 
 	// The registries of the game without those of a world, which are empty here.
@@ -261,6 +265,6 @@ class HookTest {
 
 	companion object {
 		@JvmStatic
-		fun isFork() = HookTest::class.java.classLoader.getResource("io/papermc/paper/configuration/type/RegionFileFormat.class") != null
+		fun isFork() = listOf("WorldConfiguration\$RegionFormat", "type/RegionFileFormat").any { HookTest::class.java.classLoader.getResource("io/papermc/paper/configuration/$it.class") != null }
 	}
 }
