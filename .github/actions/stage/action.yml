@@ -25,7 +25,7 @@ inputs:
     required: false
     default: fork
   include-tests:
-    description: Stage versions/servers/<line>/folia/tests/*.java into the fork test tree. Keep 'true' for any job that compiles or runs tests (build + test jobs); 'false' only for staging dry-checks.
+    description: Stage the suite in versions/servers/<line>/folia/tests/ into the fork test tree. The tests themselves are in the jar of the adapter. Keep 'true' for any job that compiles or runs tests (build + test jobs); 'false' only for staging dry-checks.
     required: false
     default: 'true'
 

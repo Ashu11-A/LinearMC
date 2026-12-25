@@ -20,6 +20,7 @@ ADDED = """\
 +    implementation("io.linearmc:adapter:@VERSION@")
 +    implementation("com.github.luben:zstd-jni:1.5.6-8")
 +    implementation("net.openhft:zero-allocation-hashing:2026.0")
++    testRuntimeOnly("io.linearmc:adapter:@VERSION@:tests") { isTransitive = false }
  }
  
 +repositories {

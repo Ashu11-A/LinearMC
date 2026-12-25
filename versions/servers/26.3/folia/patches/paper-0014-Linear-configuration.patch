@@ -74,10 +74,10 @@ index 4494faf9d916815b21e9021dba7c15c6387aad21..81ba21005fa140cfa24d7e62d93473e0
  
      public class BlockUpdates extends ConfigurationPart {
 diff --git a/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java b/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java
-index 0b42ade71258a53dcc65dab932cc1a48802135fc..23f8615d92ee5353fb4cf75afeedad5b15a13c1f 100644
+index 0b42ade71258a53dcc65dab932cc1a48802135fc..23b7d944c3c04094ff33f80532d4cdcd217ecfcb 100644
 --- a/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java
 +++ b/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java
-@@ -326,6 +326,14 @@ public class PaperConfigurations extends Configurations<GlobalConfiguration, Wor
+@@ -326,6 +326,16 @@ public class PaperConfigurations extends Configurations<GlobalConfiguration, Wor
          }
      }
  
@@ -85,7 +85,9 @@ index 0b42ade71258a53dcc65dab932cc1a48802135fc..23f8615d92ee5353fb4cf75afeedad5b
 +    protected WorldConfiguration createWorldConfig(final ContextMap contextMap, final org.spongepowered.configurate.util.CheckedFunction<ConfigurationNode, WorldConfiguration, org.spongepowered.configurate.serialize.SerializationException> creator) throws IOException {
 +        final WorldConfiguration config = super.createWorldConfig(contextMap, creator);
 +        final WorldConfiguration.RegionFormat values = config.regionFormat;
-+        io.linearmc.config.Config.world(contextMap.require(WORLD_DIRECTORY), new io.linearmc.config.WorldValues(values.format.name(), values.linear.compressionLevel, values.linear.crashOnBrokenSymlink));
++        // Older versions had an enum here, which took a name in any case, with - for _ or without it
++        final String format = values.format.replaceAll("[-_]", "").toUpperCase(java.util.Locale.ROOT).replace("BLINEAR", "B_LINEAR");
++        io.linearmc.config.Config.world(contextMap.require(WORLD_DIRECTORY), new io.linearmc.config.WorldValues(format, values.linear.compressionLevel, values.linear.crashOnBrokenSymlink));
 +        return config;
 +    }
 +
@@ -93,10 +95,10 @@ index 0b42ade71258a53dcc65dab932cc1a48802135fc..23f8615d92ee5353fb4cf75afeedad5b
      protected boolean isConfigType(final Type type) {
          return ConfigurationPart.class.isAssignableFrom(erase(type));
 diff --git a/src/main/java/io/papermc/paper/configuration/WorldConfiguration.java b/src/main/java/io/papermc/paper/configuration/WorldConfiguration.java
-index 473b3639a004ed83041acf58b8f5d86f8f7c05e4..83973e3c706bf6f3b0bdbabd2bb8432f110996e0 100644
+index 473b3639a004ed83041acf58b8f5d86f8f7c05e4..a2b0149903a26e26ac5be56acf355ffee45746ea 100644
 --- a/src/main/java/io/papermc/paper/configuration/WorldConfiguration.java
 +++ b/src/main/java/io/papermc/paper/configuration/WorldConfiguration.java
-@@ -539,6 +539,31 @@ public class WorldConfiguration extends ConfigurationPart {
+@@ -539,6 +539,23 @@ public class WorldConfiguration extends ConfigurationPart {
          }
      }
  
@@ -105,7 +107,7 @@ index 473b3639a004ed83041acf58b8f5d86f8f7c05e4..83973e3c706bf6f3b0bdbabd2bb8432f
 +
 +    public class RegionFormat extends ConfigurationPart {
 +        @Comment("Format of new region files: LINEAR (default) or ANVIL. B_LINEAR is read as LINEAR, and unknown values as ANVIL. Existing files are read in any format, so changing this never hides data.")
-+        public io.papermc.paper.configuration.type.RegionFileFormat format = io.papermc.paper.configuration.type.RegionFileFormat.LINEAR;
++        public String format = "LINEAR"; // Config checks it: with an enum here an unknown value would silently be the default
 +        @Setting("linear")
 +        public Linear linear;
 +
@@ -115,34 +117,8 @@ index 473b3639a004ed83041acf58b8f5d86f8f7c05e4..83973e3c706bf6f3b0bdbabd2bb8432f
 +            @Comment("Stop the server if a .linear path is a broken symlink (default true). Prevents silent data loss when symlinked volumes go missing.")
 +            public boolean crashOnBrokenSymlink = true;
 +        }
-+
-+        @PostProcess
-+        private void postProcess() {
-+            if (this.format == null) { // an empty value would leave the file, and the next start would read the default
-+                LOGGER.error("[region-format] Unknown region format, expected ANVIL, LINEAR or B_LINEAR. Falling back to ANVIL.");
-+                this.format = io.papermc.paper.configuration.type.RegionFileFormat.ANVIL;
-+            }
-+        }
 +    }
 +
      public FishingTimeRange fishingTimeRange;
  
      public class FishingTimeRange extends ConfigurationPart {
-diff --git a/src/main/java/io/papermc/paper/configuration/type/RegionFileFormat.java b/src/main/java/io/papermc/paper/configuration/type/RegionFileFormat.java
-new file mode 100644
-index 0000000000000000000000000000000000000000..d0414f25a2ad51504034f38458135efcea67bfbb
---- /dev/null
-+++ b/src/main/java/io/papermc/paper/configuration/type/RegionFileFormat.java
-@@ -0,0 +1,12 @@
-+package io.papermc.paper.configuration.type;
-+
-+/**
-+ * Values of {@code region-format.format} in the world configuration.
-+ * The server itself uses {@code io.linearmc.config.Format}.
-+ */
-+public enum RegionFileFormat {
-+    ANVIL,
-+    LINEAR,
-+    /** Name from older files, the same as LINEAR now. */
-+    B_LINEAR
-+}

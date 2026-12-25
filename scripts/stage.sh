@@ -3,7 +3,7 @@
 #
 # usage: scripts/stage.sh <folia|canvas> [workdir] [--line <dir>] [--no-apply] [--overlay-only] [--no-tests] [--adapter-repo <dir>]
 #   folia : clone/reset the pin, build the adapter jar into <workdir>/linearmc-repo,
-#           copy patches, applyAllPatches (--no-apply: stop before it; CI applies itself)
+#           copy patches and the test suite, applyAllPatches (--no-apply: stop before it; CI applies itself)
 #           (--adapter-repo: use this Maven repository instead of building adapter/)
 #   canvas: clone/reset the pin, applyAllPatches, then the overlay
 #           (--overlay-only: the tree is already applied; overlay only)
@@ -22,7 +22,7 @@ while [ $# -gt 0 ]; do
     --line) LINE="${2:?--line needs a value}"; shift ;;
     --no-apply) APPLY=0 ;;
     --overlay-only) OVERLAY_ONLY=1 ;;
-    --no-tests) TESTS=0 ;;   # canvas only: the Folia leg has no tests of its own
+    --no-tests) TESTS=0 ;;
     --adapter-repo) ADAPTER_REPO="$(realpath "${2:?--adapter-repo needs a value}")"; shift ;;
     -*) echo "unknown flag $1" >&2; exit 2 ;;
     *) WORK="$1" ;;
@@ -62,9 +62,10 @@ publish_adapter() { # $1 fork root; the fork resolves io.linearmc:adapter from <
   # paperweight leaves a missing library out of the server without a warning, so look into the jar here.
   python3 - "${found%.pom}.jar" <<'EOP' || exit 1
 import sys, zipfile
-names = zipfile.ZipFile(sys.argv[1]).namelist()
-if 'io/linearmc/server/LinearFile.class' not in names or any(n.startswith('kotlin/') for n in names):
-    sys.exit(f'{sys.argv[1]}: wrong adapter jar (no LinearFile, or a Kotlin library that is not renamed)')
+for jar, needed in (sys.argv[1], 'LinearFile'), (sys.argv[1].replace('.jar', '-tests.jar'), 'HookTest'):
+    names = zipfile.ZipFile(jar).namelist()
+    if f'io/linearmc/server/{needed}.class' not in names or any(n.startswith(('kotlin/', 'net/jpountz/', 'net/minecraft/')) for n in names):
+        sys.exit(f'{jar}: wrong adapter jar (no {needed}, or a library that the server has or that is not renamed)')
 EOP
   rm -rf "$1/linearmc-repo"
   cp -r "$ADAPTER_REPO" "$1/linearmc-repo"
@@ -90,15 +91,14 @@ fi
 if [ "$LEG" = folia ]; then
   LD="$ROOT/versions/servers/$LINE/folia"
   git -C "$WORK" clean -fdq -- folia-server/minecraft-patches/features folia-server/paper-patches/features
-  PATCHES="$LD/patches-next"   # the patches for the Kotlin adapter; patches/ has the Java ones until they are removed
-  [ -d "$PATCHES" ] || PATCHES="$LD/patches"
   for kind in minecraft paper; do
     cp "$ROOT/versions/servers/$LINE/common/$kind"-*.patch "$WORK/folia-server/$kind-patches/features/" 2>/dev/null || true
-    cp "$PATCHES/$kind"-*.patch "$WORK/folia-server/$kind-patches/features/"
+    cp "$LD/patches/$kind"-*.patch "$WORK/folia-server/$kind-patches/features/"
   done
   publish_adapter "$WORK"
   python3 "$LD/build-hunk.py" "$WORK/folia-server/build.gradle.kts.patch" "$ADAPTER_VERSION"
-  rm -rf "$WORK"/folia-server/src/{main,test}/java/net/linear   # the Java core and its tests, from an earlier run
+  rm -rf "$WORK"/folia-server/src/{main,test}/java/net/linear   # from an earlier run
+  [ "$TESTS" = 0 ] || copy_tree "$LD/tests" "$WORK/folia-server/src/test/java/net/linear"
   [ "$APPLY" = 0 ] || apply_gradle
   echo "stage: folia ready"
   exit 0

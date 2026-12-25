@@ -9,7 +9,7 @@ description: Map LinearMC code fast. Use when locating where a behaviour lives, 
 
 | Concern | Core (`linear-core/`) | Folia fork | Canvas fork | Horizon plugin |
 | --- | --- | --- | --- | --- |
-| Region open / name / probe | `format/.../probe/LinearStorageProbe`, `AbstractRegionFileFactory` | `versions/servers/26.3/folia/patches/minecraft-0009-*` | `versions/servers/26.3/canvasmc/overlay/nms/*RegionFileStorage*.patch` | `versions/plugins/horizon/1.0.0/src/main/.../mixins/RegionFileStorageMixin.java` |
+| Region open / name / probe | `format/.../probe/LinearStorageProbe`, `AbstractRegionFileFactory` | `versions/servers/26.3/folia/patches/minecraft-0021-*` | `versions/servers/26.3/canvasmc/overlay/nms/*RegionFileStorage*.patch` | `versions/plugins/horizon/1.0.0/src/main/.../mixins/RegionFileStorageMixin.java` |
 | Codec (V1/V2/V3/B_LINEAR/Pumpkin) | `codec/` (`LinearRegionFile`, `BufferedLinearRegionFile`, `versions/*`) | — | — | `Horizon*RegionFile` wrap core files |
 | Flush / save / stop | `flush/` (`LinearFlushCoordinator`, `flush/FlushReports`) | `minecraft-0017`, `minecraft-0009` (flush unlock) | overlay `ServerChunkCache`, `RegionShutdownThread` | `mixins/MinecraftServerMixin`, `LinearShutdownBarrier`, heartbeat in `LinearPlugin` |
 | Config + sysprops | `config/` (`LinearPolicy`, `LinearFileConfig`, `LinearFormatOverride`) | `paper-0008`, `paper-0010` | overlay `config/*` (Canvas world/global config) | `src/plugin/resources/config.yml`, `LinearFormatPolicy` |

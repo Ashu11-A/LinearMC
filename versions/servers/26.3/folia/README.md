@@ -9,9 +9,19 @@ Pin source: upstream.properties in the parent folder.
 Patches live with each fork and are applied at build time. Hunks used by more
 than one leg live once in the `common/` folder next door.
 
-Core storage logic lives in `linear-core` at the repo root, and the patches
-stay thin and delegate to it. Build gates enforce the split: patches hold no
-new storage code, and the core holds no server-specific code.
+The patches only call code of ours; they hold none. The rules live in `core/` and
+the part that knows the server in `adapter/`, both at the repo root and both in
+the one jar that `scripts/stage.sh` publishes for the fork. `scripts/stage-core.sh`
+refuses a patch with code of ours, and `scripts/check-fork-jar.py` a server jar
+without the adapter.
+
+| Patch | What it does |
+| --- | --- |
+| `minecraft-0021` | opens, evicts and upgrades region files in any format |
+| `minecraft-0022` | saves players behind their chunks, `save-all` by region |
+| `minecraft-0023` | registers `save-all` and the conversion at startup |
+| `paper-0014` | the `region-format` keys, global and per world |
+| `paper-0015` | `/linear`, `/linearstats`, `saveData` and `--recreateRegionFiles` |
 
 For format, behavior and settings, see `docs/architecture.md`,
 `docs/configuration.md`, `docs/observability.md` and `docs/limitations.md`,

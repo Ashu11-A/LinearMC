@@ -88,19 +88,18 @@ index b228cd6c54e8c8998923ab332882d99092769c67..4e43ce477b44169658eaa3d1fd33c89f
                  }
              } catch (IOException e) {
 diff --git a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
-index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..9c269011b3f30bc2eb6ce3646e2e0048e996adea 100644
+index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..8af9b81896288379cc37da4aa2d24e2f3e15be76 100644
 --- a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
 +++ b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
-@@ -73,7 +73,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
-     }
- 
-     @Override
--    public synchronized final RegionFile moonrise$getRegionFileIfExists(final int chunkX, final int chunkZ) throws IOException {
-+    public final RegionFile moonrise$getRegionFileIfExists(final int chunkX, final int chunkZ) throws IOException { // Linear - getRegionFile locks, and drains after the unlock
-         return this.getRegionFile(new ChunkPos(chunkX, chunkZ), false);
-     }
- 
-@@ -93,7 +93,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -81,6 +81,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+     public final ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData moonrise$startWrite(
+         final int chunkX, final int chunkZ, final CompoundTag compound
+     ) throws IOException {
++        try { // Linear - finally below. At the end of whole operations: after a lookup it would give other threads the time to close the .mca file that this one is about to use
+         if (compound == null) {
+             return new ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData(
+                 compound, ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData.WriteResult.DELETE,
+@@ -93,7 +94,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
  
          // note: not required to keep regionfile loaded after this call, as the write param takes a regionfile as input
          // (and, the regionfile parameter is unused for writing until the write call)
@@ -109,12 +108,61 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..9c269011b3f30bc2eb6ce3646e2e0048
  
          try { // Paper - implement RegionFileSizeException
          try {
-@@ -228,10 +228,11 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -115,12 +116,14 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+         // Paper end - implement RegionFileSizeException
  
-     private @Nullable RegionFile getRegionFile(final ChunkPos pos, final boolean create) throws IOException {
-         // Paper start - rewrite chunk system
--        synchronized (this) {
-+        try { synchronized (this) { // Linear - finally below
+         return writeData;
++        } finally { io.linearmc.server.HostFiles.drain(); } // Linear - saves the regions that left the cache
+     }
+ 
+     @Override
+     public final void moonrise$finishWrite(
+         final int chunkX, final int chunkZ, final ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData writeData
+     ) throws IOException {
++        try { // Linear - finally below
+         final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
+         if (writeData.result() == ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData.WriteResult.DELETE) {
+             final RegionFile regionFile = this.moonrise$getRegionFileIfExists(chunkX, chunkZ);
+@@ -132,12 +135,14 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+         }
+ 
+         writeData.write().run(this.getRegionFile(pos, true));
++        } finally { io.linearmc.server.HostFiles.drain(); } // Linear - saves the regions that left the cache
+     }
+ 
+     @Override
+     public final ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData moonrise$readData(
+         final int chunkX, final int chunkZ
+     ) throws IOException {
++        try { // Linear - finally below
+         final RegionFile regionFile = this.moonrise$getRegionFileIfExists(chunkX, chunkZ);
+ 
+         // retrieve the count after reading under the regionfile lock, so that it matches the header the data was read with
+@@ -178,6 +183,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+         return new ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData(
+             ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData.ReadResult.SYNC_READ, null, syncRead, recalculateCount
+         );
++        } finally { io.linearmc.server.HostFiles.drain(); } // Linear - saves the regions that left the cache
+     }
+ 
+     // if the return value is null, then the caller needs to re-try with a new call to readData()
+@@ -185,6 +191,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+     public final CompoundTag moonrise$finishRead(
+         final int chunkX, final int chunkZ, final ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData readData
+     ) throws IOException {
++        try { // Linear - finally below
+         final CompoundTag ret;
+         try {
+             ret = ca.spottedleaf.moonrise.patches.nbt_rw.FastNBTParser.nbtIoRead(readData.input()); // Paper - Optimize NBT reading/writing
+@@ -217,6 +224,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+ 
+         LOGGER.error("Can't recalculate regionfile header for regionfile {}", regionFile.getPath().toAbsolutePath());
+         return ret;
++        } finally { io.linearmc.server.HostFiles.drain(); } // Linear - saves the regions that left the cache
+     }
+     // Paper end - rewrite chunk system
+ 
+@@ -232,6 +240,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
              final long key = ChunkPos.pack(pos.x() >> REGION_SHIFT, pos.z() >> REGION_SHIFT);
  
              final Optional<RegionFile> cached = this.regionCache.getAndMoveToFirst(key);
@@ -122,7 +170,7 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..9c269011b3f30bc2eb6ce3646e2e0048
              if (cached != null) {
                  if (cached.isPresent()) {
                      return cached.get();
-@@ -246,9 +247,9 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -246,9 +255,9 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
                  return null;
              }
  
@@ -134,7 +182,7 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..9c269011b3f30bc2eb6ce3646e2e0048
                  // unlike vanilla, do not cache Optional.empty() here: missing regions are tracked in
                  // nonExistingRegionFiles so that a read miss cannot evict a live RegionFile from the cache
                  this.markNonExisting(key);
-@@ -260,7 +261,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -260,7 +269,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
              if (this.regionCache.size() >= cacheSize) {
                  final Optional<RegionFile> evicted = this.regionCache.removeLast();
                  if (evicted.isPresent()) {
@@ -143,7 +191,7 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..9c269011b3f30bc2eb6ce3646e2e0048
                  }
              }
  
-@@ -268,12 +269,12 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+@@ -268,7 +277,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
  
              FileUtil.createDirectoriesSafe(this.folder);
  
@@ -152,13 +200,47 @@ index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..9c269011b3f30bc2eb6ce3646e2e0048
  
              this.regionCache.putAndMoveToFirst(key, Optional.of(ret));
  
-             return ret;
--        }
-+        } } finally { io.linearmc.server.HostFiles.drain(); } // Linear - outside the lock: saves the regions that left the cache
-         // Paper end - rewrite chunk system
+@@ -282,6 +291,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
      }
  
-@@ -374,12 +375,14 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+     public @Nullable CompoundTag read(final ChunkPos pos) throws IOException {
++        try { // Linear - finally below
+         RegionFile region = this.getRegionFile(pos, false);
+         if (region == null) {
+             return null;
+@@ -318,9 +328,11 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+             return input == null ? null : ca.spottedleaf.moonrise.patches.nbt_rw.FastNBTParser.nbtIoRead(input);
+         }
+         // Paper end - rewrite chunk system
++        } finally { io.linearmc.server.HostFiles.drain(); } // Linear - saves the regions that left the cache
+     }
+ 
+     public void scanChunk(final ChunkPos pos, final StreamTagVisitor scanner) throws IOException {
++        try { // Linear - finally below
+         RegionFile region = this.getRegionFile(pos, false);
+         if (region != null) {
+             try (DataInputStream regionChunkInputStream = region.getChunkDataInputStream(pos)) {
+@@ -329,9 +341,11 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+                 }
+             }
+         }
++        } finally { io.linearmc.server.HostFiles.drain(); } // Linear - saves the regions that left the cache
+     }
+ 
+     public void write(final ChunkPos pos, final @Nullable CompoundTag value) throws IOException {
++        try { // Linear - finally below
+         // Paper start - rewrite chunk system
+         // if the RegionFile doesn't exist, no point in deleting from it
+         if (value == null && this.moonrise$getRegionFileIfExists(pos.x(), pos.z()) == null) {
+@@ -357,6 +371,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+                 }
+             }
+         }
++        } finally { io.linearmc.server.HostFiles.drain(); } // Linear - saves the regions that left the cache
+     }
+ 
+     @Override
+@@ -374,12 +389,14 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
                      exceptionCollector.add(ex);
                  }
              }

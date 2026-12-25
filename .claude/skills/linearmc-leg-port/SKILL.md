@@ -11,8 +11,8 @@ Order: **core first** (skill `linearmc-core-dev`) → Folia → Canvas → Horiz
 
 - `folia/patches/minecraft-NNNN-*.patch` → `folia-server/minecraft-patches/features/`; `paper-NNNN-*.patch` → `paper-patches/features/`. Same number per feature on every line.
 - Patches apply with `git am`: hunk counts must be exact (old = context + `-`, new = context + `+`), a blank context line is a single space, and context must come from the real target file. After a hand edit run `python3 scripts/patch-recount.py <patch>`; prefer editing the LAST patch that touches a line so no later patch's context changes. Validate with `scripts/stage.sh folia` (applyAllPatches) and `scripts/validate-all.sh`.
-- Flush unlock (former shared 0011) is folded into `minecraft-0009` since Paper 26.3 rewrote `RegionFileStorage`.
-- Tests: `folia/tests/*.java` run through `LinearNmsTestSuite`, which uses `@SelectPackages` over `net.linear`, `net.minecraft.world.level.chunk.storage` and `net.minecraft.util.worldupdate`. A test outside those packages never runs.
+- Eviction, open and flush of region files are in `minecraft-0021`. A region that leaves the cache is saved by `HostFiles.drain`, after the cache is unlocked.
+- Tests: the ones of `adapter/`, which the fork gets compiled in its `tests` jar and runs through `folia/tests/LinearNmsTestSuite.java`. Add every new call of a patch to `HookTest`.
 
 ## Canvas fork (`versions/servers/26.3/canvasmc/` + `versions/servers/common/canvas/`)
 

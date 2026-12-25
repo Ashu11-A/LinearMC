@@ -48,12 +48,16 @@ scripts/preflight.sh --tests    # the above, plus the Linear suites
 
 ## The build-file hunk
 
-`versions/servers/<line>/folia/build-hunk.py` splices three things into
-Folia's own `folia-server/build.gradle.kts.patch`: the `net/linear` test
-source directory, the zstd-jni dependency, and the OpenHFT XXH64 dependency.
-`scripts/stage.sh canvas` wires the same two dependencies into the
-post-apply `canvas-server/build.gradle.kts`; the Horizon plugin JiJ-embeds
-them from its own build file.
+`versions/servers/<line>/folia/build-hunk.py` splices two things into
+Folia's own `folia-server/build.gradle.kts.patch`: the `linearmc-repo/` Maven
+repository, and the dependencies on the adapter jar, zstd-jni, the OpenHFT hash
+and the jar with the tests of the adapter. LZ4 comes with Minecraft.
+`scripts/stage.sh folia` publishes the adapter into that repository. It has to be
+a repository: with a plain jar file the fork compiles, but the server jar leaves
+the adapter out. `scripts/check-fork-jar.py` looks for that in the final jars.
+`scripts/stage.sh canvas` wires the dependencies into the post-apply
+`canvas-server/build.gradle.kts`; the Horizon plugin JiJ-embeds them from its own
+build file.
 
 - That file uses the paperweight hunk convention, which plain `git apply` cannot
   parse, so a script does the wiring instead of a patch.
@@ -82,7 +86,7 @@ scripts/new-version.sh --help
 Porting checklist:
 
 - Same patch name and number per feature across folders. If a fix lands as
-  `minecraft-0013` in `versions/servers/26.3/folia/patches/`, the same
+  `minecraft-0024` in `versions/servers/26.3/folia/patches/`, the same
   feature keeps that number in every other supported
   `versions/servers/*/folia/patches/` folder, so diffs between lines stay
   reviewable. Renumbering in one line breaks that mapping.
@@ -121,14 +125,15 @@ config-key and seam halves of this rule.
 
 ## Tests
 
-Test sources in `versions/<line>/folia/tests/` are copied into
-`folia-server/src/test/java/net/linear/` during staging.
+The tests of the Folia leg are the ones of the adapter, in
+`adapter/src/test/kotlin/io/linearmc/server/`. The fork gets them compiled, in the
+`tests` jar of the adapter, and runs them on its own patched server.
 
-- `LinearNmsTestSuite.java` is the suite wiring. The fork's Gradle task only
-  runs classes matching `**TestSuite`, so a test not reachable from the suite
-  never executes.
-- Add every new Linear test to the suite; a file dropped in the directory
-  alone never runs.
+- `versions/servers/<line>/folia/tests/LinearNmsTestSuite.java` is the only test
+  source of the leg. The fork's Gradle task only runs classes matching
+  `**TestSuite`, and this one selects every test in `io.linearmc.server`.
+- `HookTest` checks that every call of the patches is there. Add a new one to it.
+  It runs only on the forks, and the suite fails without it.
 - CI runs `./gradlew :folia-server:test --tests "net.linear.LinearNmsTestSuite"`
   as a separate gate after the full build.
 

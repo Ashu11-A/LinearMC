@@ -85,8 +85,9 @@ flush pool, and 1 means serial. Compression workers set to 0 means
 single-threaded compression for that flush. Long-distance matching set
 to 0 means it is off. The log-flush-batches flag does nothing for now.
 
-Format values in a file are matched exactly after trimming, so a
-lowercase `linear` in a file counts as an unknown value.
+On the Folia fork a format in a file may have any case, and `-` counts as
+`_`: `linear` and `b-linear` work. On the other legs it is matched exactly
+after trimming, so a lowercase `linear` counts as an unknown value.
 
 ## Conversion
 
