@@ -2,8 +2,10 @@
 
 Linear is the default, and each world can opt out to Anvil. New worlds write
 `.linear` unless an operator pins a world back with
-`region-format.format: ANVIL` in that world's `paper-world.yml`. Dual-read is
-on from the first boot, so `.mca` and `.linear` files coexist.
+`region-format.format: ANVIL` in that world's `paper-world.yml`. The `.mca`
+files of a Linear world are converted at startup. Every older Linear layout is
+read; [../docs/upgrade-kotlin.md](../docs/upgrade-kotlin.md) covers the update
+from 1.x.
 
 The server jar is not copied into this directory. This file gives its path and
 sha256; verify the checksum before you deploy it.
@@ -12,16 +14,15 @@ sha256; verify the checksum before you deploy it.
 
 | Path | What |
 | --- | --- |
-| `RELEASE.md` | This file: pins, install, dry-run results |
-| `OPERATOR-NOTES.md` | Defaults, opt-out procedure, monitoring, limitations |
-| `region-format.yml` | Comment-free snippet covering all blocks: ship default `LINEAR` at level `6` with symlink guard on, per-world `ANVIL` opt-out override, and the global flush keys |
+| `RELEASE.md` | This file: pins, install, checks |
+| `OPERATOR-NOTES.md` | Rollout, opt-out, monitoring, rollback |
+| `region-format.yml` | Settings to paste: `global`, `world-defaults` (`LINEAR`, level `6`) and `per-world-example` (`ANVIL`) |
 
 Referenced but not included:
 
 | Artifact | Where |
 | --- | --- |
 | Paperclip jar | Built locally, or `linearmc-<server>-<mcversion>-<project>+build.<N>.jar` from the GitHub release for a project `v*` tag (the Horizon plugin is `linearmc-horizon-26.1-26.3-<project>+build.<N>.jar`, one jar for Paper/Folia/CanvasMC 26.1-26.3) |
-| Tree converter | `convert.py`, modes `mca2linear`, `linear2mca`, `verify`. Not part of this repository |
 
 ## 2. Version pins
 
@@ -32,7 +33,7 @@ used by the release notes and asset suffix. The Horizon pin lives at
 `HORIZON_BUILD` (the Horizon Jenkins build of `HORIZON_REF`, not the Paper
 dev-bundle build) plus `HORIZON_MC_RANGE`.
 
-Supported matrix (v1.4.0-release.2):
+Supported matrix (v2.0.0-release.1):
 
 | Leg | Pin | Build |
 | --- | --- | --- |
@@ -48,20 +49,19 @@ are not part of the active matrix.
 | --- | --- |
 | Java, build and runtime | `25` (verified on Temurin 25+36 LTS) |
 | zstd-jni | `1.5.6-8` |
+| LZ4 (`at.yawk.lz4:lz4-java`) | `1.10.1` in the Horizon plugin; the forks use the one of Minecraft |
+| Kotlin library, inside our jar under another package name | `2.5.0` |
 | OpenHFT zero-allocation-hashing | `2026.0` (XXH64) |
 | Config defaults | `format: LINEAR`, `compression-level: 6`, `crash-on-broken-symlink: true`, `flush-frequency: 10`, `flush-max-threads: 1` |
 
-A local reference build produced a 60,509,601 B paperclip jar with
-sha256 `3d4713a0c78a68d01f33cc9f44685cdfbbcd1b508cb1033cd4366f62b3cd618c`,
-reproducible byte for byte across rebuilds. A CI release asset is a different
-artifact and therefore has a different sha (see the v1.0.0 release). Always check the sha of whichever jar
-you actually deployed.
+The release page shows the sha256 of each asset. A local build is a different
+file with a different sha. Always check the sha of the jar you deploy.
+<!-- TODO(release build in CI): the sha256 of the three v2.0.0-release.1 jars. -->
 
 ## 3. Install on a clean node
 
 ```bash
-# 0. Prereqs: Java 25, python3 with pyzstd if you will use the converter,
-#    and roughly 2.5x the world size free.
+# 0. Prereqs: Java 25 and roughly 2.5x the world size free.
 java -version
 
 # 1. Stage the server directory.
@@ -70,63 +70,49 @@ mkdir -p "$SRV"
 cp <paperclip jar> "$SRV/"
 (cd "$SRV" && sha256sum -c - <<<"<expected sha>  <jar name>")   # must print OK
 
-# 2. First boot to generate stock configs, then stop.
+# 2. First boot to generate stock configs, without your worlds, then stop.
 #    cd "$SRV" && java -jar <jar> --nogui
 #    Accept the EULA, stop the server.
 
 # 3. Lay the region-format defaults over the generated configs.
-#    paper-world-defaults.yml  <- the paper-world-defaults block of region-format.yml (top level)
-#    paper-global.yml          <- the paper-global block of region-format.yml (top level)
+#    paper-world-defaults.yml  <- what is under world-defaults in region-format.yml
+#    paper-global.yml          <- what is under global in region-format.yml
 #    Per-world paper-world.yml: leave the block out to inherit LINEAR; paste the
-#    per-world block only to pin a world back to ANVIL.
+#    per-world-example block only to pin a world back to ANVIL.
 #    Validate: python3 -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" <file>
 
-# 4. Boot again and confirm no [region-format] lines appear, then pin back at
-#    most one world per OPERATOR-NOTES.md section 2 if needed.
+# 4. With the server stopped, back up everything before your worlds load on it:
+cp -a <server folder> <backup folder>
+diff -r <server folder> <backup folder> && date -u +%FT%TZ > <backup folder>/BACKUP_VERIFIED
+#    Never revert without a snapshot like this.
 
-# 5. Rollback readiness, before any flip:
-mkdir -p /backup/<world>
-cp -a <world>/region <world>/poi <world>/entities /backup/<world>/
-date -u +%FT%TZ > /backup/<world>/BACKUP_VERIFIED
-#    Never revert without a snapshot like this: it must contain BACKUP_VERIFIED
-#    plus at least one region/ tree.
+# 5. Boot and confirm that no [region-format] line says "Falling back".
+#    OPERATOR-NOTES.md has the order for switching world by world.
 ```
 
 ## 4. Knob defaults
 
 | Key | Default | Notes |
 | --- | --- | --- |
-| `region-format.format` | `LINEAR` | Unknown string logs an error and falls back to `ANVIL` |
-| `region-format.linear.compression-level` | `6` | Outside 1-22 logs an error and falls back to `6`, clamped in three places |
+| `region-format.format` | `LINEAR` | An unknown value logs a warning and falls back to `ANVIL` |
+| `region-format.linear.compression-level` | `6` | Outside 1-22 logs a warning and falls back to `6` |
 | `region-format.linear.crash-on-broken-symlink` | `true` | A broken `.linear` symlink halts the server by design |
-| `region-format.linear.flush-frequency` | `10` | Age-based flush gate. Below 1 logs an error and falls back to `10` |
-| `region-format.linear.flush-max-threads` | `1` | Shared flush pool size; `<=1` keeps the serial loop |
-| `region-format.linear.compression-workers` | `0` | zstd workers per flush; `0` = serial |
-| `region-format.linear.long-distance-matching` | `0` | zstd LDM windowLog; `0` = off |
-| `region-format.linear.log-flush-batches` | `false` | Inert; warn-only logging |
+| `region-format.linear.flush-frequency` | `10` | Seconds. Below 1 logs a warning and falls back to `10` |
+| `region-format.linear.flush-max-threads` | `1` | Threads that save region files |
+| `region-format.linear.save-off-max-duration` | `120` | Seconds until saving turns on again; `0` = no limit |
+| `region-format.linear.durable-player-data` | `true` | Player files are replaced with one rename |
+| `region-format.linear.coupled-save.enabled` | `true` | Player files wait for the chunks around the player |
+| `region-format.linear.coupled-save.interval` | `20` | Seconds between two saves of a region |
 
-The timing counters and `/linearstats` add no config keys.
+These are the names on the Folia fork.
+[../docs/configuration.md](../docs/configuration.md) has the names of the other
+legs and the settings that do nothing now.
 
-Full reference: [../docs/configuration.md](../docs/configuration.md).
+## 5. Checks of this package
 
-## 5. Dry-run results
-
-These checks ran against the live files. This runbook did not boot the
+`region-format.yml` parses with `yaml.safe_load`, and the `config-check` job in
+`.github/workflows/test.yml` checks its defaults. This runbook did not boot a
 server.
-
-- **Config template renders.** Each block of the single snippet parses with
-  `yaml.safe_load`: pass. All keys present with ship defaults.
-- **Converter smoke.** `convert.py --help`: pass. Modes `mca2linear`,
-  `linear2mca`, `verify`; flags `-t/--threads`, `-c/--compression-level`.
-- **Jar reference check.** sha256 matched the expected value: pass.
-
-Abridged transcript:
-
-```console
-$ python3 convert.py --help
-usage: convert.py [-h] [-t THREADS] [-c COMPRESSION_LEVEL]
-                  {mca2linear,linear2mca,verify} src dst
-```
 
 ## 6. Per-version builds
 
@@ -145,8 +131,8 @@ Each supported leg produces its own jar. New release tags use
 `vX.Y.Z-release.N`; `v1.1.4-release.1` is the first. One release attaches one
 jar per matrix leg: fork legs are named
 `linearmc-<server>-<mcversion>-<project>+build.<N>.jar` (so a
-`v1.3.0-release.1` release containing Folia 26.3 at build #8 ships
-`linearmc-folia-26.3-1.3.0+build.8.jar`), the Horizon plugin is
+`v2.0.0-release.1` release containing Folia 26.3 at build #30 ships
+`linearmc-folia-26.3-2.0.0+build.30.jar`), the Horizon plugin is
 `linearmc-horizon-26.1-26.3-<project>+build.<N>.jar` (one generic jar for
 Paper/Folia/CanvasMC 26.1-26.3). Deploy the jar matching your server line.
 
@@ -154,7 +140,7 @@ To release only some folders (a fix that applies to one line), dispatch the
 workflow manually on the tag with the `versions` input:
 
 ```bash
-gh workflow run build.yml --ref v1.3.0-release.1 -f versions=26.3
+gh workflow run build.yml --ref v2.0.0-release.1 -f versions=26.3
 ```
 
 Pushed tags always release every version.

@@ -3,14 +3,13 @@
 This page is the source of truth for Linear settings: where each one
 lives, its shipped default, and what a bad value does. The defaults and
 fallbacks match `core/src/main/kotlin/io/linearmc/config/Config.kt`
-and the shipped template in `release/region-format.yml`.
-<!-- TODO(E3, E4, E5): each leg passes its files to the core; recheck file names, key names and missing-key defaults per leg. -->
+and the template in `release/region-format.yml`.
 
 ## How settings resolve
 
 A system property wins over the file, and the file wins over the shipped
-default. Nothing reloads live, so restart the server after editing a file
-or changing a system property.
+default. Restart the server after editing a file or changing a system
+property; a reload command is not a supported way to apply these settings.
 
 ## Where each setting lives
 
@@ -18,6 +17,17 @@ World settings have a fallback and an override. The fallback is in
 `paper-world-defaults.yml` and applies to every world that does not set
 its own value. A world overrides it in its own `paper-world.yml`; if that
 file has no `region-format` block, the world inherits the fallback.
+Those are the files of the Folia fork; CanvasMC and Horizon have their own:
+
+| Leg | World settings | Server-wide settings | No `format` key at all |
+| --- | --- | --- | --- |
+| Folia fork | `paper-world-defaults.yml`, `paper-world.yml`: `region-format.format`, `region-format.linear.*` | `paper-global.yml`: `region-format.linear.*` | LINEAR |
+| CanvasMC fork | `config/canvas-worlds.yml`, then `<dimension>/canvas-patch.yml`: `region-format.*`, without `linear` | `config/canvas-server.yml`: `linear.*` | LINEAR |
+| Horizon plugin | `plugins/LinearMC/config.yml`: `worlds.<dimension id>.*` | same file: `region-format.format`, `region-format.linear.*` | ANVIL |
+
+Every other missing key has the default of the table below on every leg.
+A `format:` key without a value counts as an unknown value: ANVIL.
+<!-- TODO(E5, live start of the Canvas fork): the CanvasMC row is from the overlay in lane/canvas, which is not staged yet. -->
 
 Server-wide settings live only in `paper-global.yml` and cannot be set
 per world. Putting them in a world file does nothing.
@@ -36,21 +46,17 @@ The first three settings are per world. The rest are global only.
 | linear.compression-workers | paper-global.yml | 0 | Does nothing now. Above 0 logs that it is ignored; negative logs a warning |
 | linear.long-distance-matching | paper-global.yml | 0 | Does nothing now. Above 0 logs that it is ignored; negative logs a warning |
 | linear.log-flush-batches | paper-global.yml | false | Currently inert; the value is accepted but changes nothing |
-| linear.implementation | paper-global.yml | none | Does nothing now. Any value logs that it is ignored; files are always written as V3 |
-| linear.grid-size | paper-global.yml | none | Does nothing now. Any value logs that it is ignored; new files always use grid 8 |
-| linear.save-off-max-duration | paper-global.yml | 120 seconds | Negative logs an error and uses 120; 0 turns the lease off. A `save-off` older than this turns saving back on with a WARN and an ops broadcast |
+| linear.implementation | paper-global.yml | none | Does nothing now, and logs that it is ignored; files are always written as V3 |
+| linear.grid-size | paper-global.yml | none | Does nothing now, and logs that it is ignored; new files always use grid 8 |
+| linear.save-off-max-duration | paper-global.yml | 120 seconds | Negative logs a warning and uses 120; 0 turns the lease off. A `save-off` older than this turns saving back on with a WARN and an ops broadcast |
 | linear.durable-player-data | paper-global.yml | true | Missing value uses true; no fallback log line. `false` restores the vanilla player file replace. No fsync on the tick thread (see "Save barrier and player data") |
 | linear.coupled-save.enabled | paper-global.yml | true | Missing value uses true; no fallback log line. `true` writes a player file only after its region's chunks are durable (see "Coupled save order" below) and implies `durable-player-data` |
-| linear.coupled-save.interval | paper-global.yml | 20 seconds | Below 1 logs an error and uses 20. Time between two captures of one region |
+| linear.coupled-save.interval | paper-global.yml | 20 seconds | Below 1 logs a warning and uses 20. Time between two captures of one region |
 
 > Warning: with `coupled-save.enabled` on, a chunk write that keeps failing holds back every staged player file with no upper bound; a crash meanwhile rolls those players back. Watch for `Coupled save: N player file(s) withheld` and `coupled-withheld` in `/linear stats`. The ordering covers Linear and ANVIL folders, with ANVIL caveats (torn in-place sector writes, `.mcc` renames not directory-synced; see `limitations.md`); the server logs the scope at enable.
 
-On the Canvas fork, the same keys live in Canvas' own files: the per-world
-ones in `config/canvas-worlds.yml` (and `<dimension>/canvas-patch.yml`)
-under `region-format`, the global ones in `config/canvas-server.yml` under
-`linear`, with the same names as in the table (`flush-frequency`,
-`save-off-max-duration`, `coupled-save.enabled`, ...).
-Canvas ignores camelCase spellings such as `coupledSave` and uses the default. Every `-Dlinearmc.*` override is named once in the boot log.
+The CanvasMC fork uses the same names in its own files (`flush-frequency`,
+`save-off-max-duration`, `coupled-save.enabled`, ...). It ignores camelCase spellings such as `coupledSave` and uses the default. Every `-Dlinearmc.*` override is named once in the boot log.
 
 The format setting chooses the file extension of new region files:
 `ANVIL` (`.mca`) or `LINEAR` (`.linear`). `B_LINEAR` is still accepted so
@@ -81,8 +87,11 @@ These settings of the old writers can stay in the file, but they do
 nothing: `linear.implementation`, `linear.grid-size`,
 `linear.compression-workers` and `linear.long-distance-matching`, plus the
 properties `-Dlinearmc.implementation` and `-Dlinearmc.grid-size`. The
-server names the ones it found in one log line. The shipped template still
-has the first two, so that line is normal until you remove them.
+server names the ones it found in one log line. On Folia that happens with a
+file from an older version. The `config.yml` of the Horizon plugin still
+ships the first two, so there the line is normal until you remove them.
+CanvasMC writes every key to its file, so it reports only a value other than
+`V1` and `8`.
 
 Flush frequency is the minimum age for a background save: a region file is
 saved once its first unsaved write is at least that many seconds old. A
@@ -196,8 +205,8 @@ on Horizon on every host (Paper, Folia, CanvasMC; see the table in
 `commands.md`). It returns (and prints `Saved the game`) only after every
 region's chunks were saved, every chunk write still queued when the last
 region finished has reached its region file, and every Linear file written
-by that save, or by a flush already running when it started (an eviction
-close included), is renamed and its directory synced. Then it replaces
+by that save, or by a flush already running when it started, is renamed and
+its directory synced. Then it replaces
 `<world>/linear-checkpoint/save-all.done` atomically with one JSON line:
 `{"id":7,"startMs":...,"endMs":...,"regions":12,"failed":0}`. The id grows
 by one per `save-all flush` and continues from the existing marker after a
@@ -207,34 +216,19 @@ failure, so a backup script should check both the id and `failed`. A plain
 `save-all` (no `flush`) writes no marker. The marker is a separate file:
 region files, ANVIL ones included, are not touched by it.
 
-On the Folia and CanvasMC forks the save runs region by region on each
-region's own thread: a region's chunks are saved and flushed, then that
-region's players, so a player file written by `save-all` never gets ahead of
-its region. With `coupled-save.enabled` off, each region thread waits for
-its own forced storage flush, so a region's tick stalls for that flush
-during `save-all flush` (an extra region MSPT spike; a cron job that runs it
-every minute will show one per run). With coupled save on, the region
-threads only queue the saves and the barrier waits off-thread instead.
-Folia upstream never registered `save-all`; the Folia fork now does, and
-like Folia's own autosave it leaves level and global data to the stop. On
-Horizon the barrier is wired for Paper's `save-all` (players are saved a
-second time after the chunk barrier, in the same order). Paper runs
-`save-all` on its main thread, so the whole server tick is frozen while the
-barrier waits: up to 20 s for chunk writes and staged coupled saves (below
-the 60 s watchdog), then it reports failure.
+On a server with regions (Folia and CanvasMC, as a fork or with the Horizon
+plugin) the save runs region by region on each region's own thread: first
+the chunks, then the players. The region threads do not wait for the disk;
+the barrier waits on a thread of its own, up to 60 s for chunk writes and
+player files. Folia itself leaves `save-all` out; LinearMC registers it
+there, and like Folia's own autosave it leaves level and global data to the
+stop. Paper runs `save-all` on its main thread, so the whole server tick is
+frozen while the barrier waits: up to 20 s (below the 60 s watchdog), then
+it reports failure. `save-all flush` keeps players behind their chunks also
+when `coupled-save.enabled` is off. A plain `save-all` does that only when
+it is on.
 
-| Leg / host | `save-all flush` barrier | `save-all.done` marker | Players saved after their chunks |
-| --- | --- | --- | --- |
-| Folia fork | yes (off-thread wait, 60 s budget) | yes | yes |
-| CanvasMC fork | yes (off-thread wait, 60 s budget) | yes | yes |
-| Horizon on Paper | yes (main-thread wait, 20 s budget, tick frozen) | yes | yes |
-| Horizon on CanvasMC | Canvas's own forced storage flush | no | no (Canvas order) |
-| Horizon on Folia | no `save-all` command | no | n/a |
-
-The two Horizon gaps are open parity items (`save-all-barrier-region-hosts`);
-use the Folia or CanvasMC fork when a backup script needs the marker.
-
-`save-off` now also pauses the periodic player autosave (vanilla keeps
+`save-off` also pauses the periodic player autosave (vanilla keeps
 writing player files while chunk saving is off). A `save-off` that nobody
 turns back on expires after `save-off-max-duration` seconds: saving turns
 back on, the console logs a WARN and operators see the same line. Only
@@ -264,8 +258,8 @@ own setting instead of following the region format.
 ### Coupled save order
 
 `coupled-save.enabled` (default `true`) ties player files to their chunks,
-within a region and for saves made by the periodic capture, logout and
-`save-all`. Region splits and direct writes (`stop`, `Server#savePlayers`,
+within a region and for saves made by the periodic capture, logout,
+`save-all` and the stop. Region splits and direct writes (`Server#savePlayers`,
 `save-off`, `saveData` called off the player's thread) are not covered; see
 `docs/limitations.md`. Without it, chunks and player files reach the disk on two separate clocks,
 so after a host crash a player file can be newer than the chunks around it:
@@ -295,10 +289,10 @@ older file. A player who leaves a region (a teleport or portal into another
 region, a respawn) triggers one extra capture of the region being left,
 on that region's thread, before the player goes: the next capture in the
 destination region only saves the chunks that region owns. `save-all flush`
-waits for the staged saves (60 s on the forks, off-thread; 20 s on Horizon on
-Paper, with the tick frozen) before it writes its marker, else it reports
-failure. At `stop`, captures end first and whatever is still staged is
-written after the final chunk save.
+waits for the staged saves before it writes its marker, else it reports
+failure. At `stop`, player files stay in memory until the last chunks are on
+disk. If that fails for 10 s, they are written anyway, with an ERROR.
+<!-- TODO(E5, player-order-session.sh): CanvasMC removes the players early in its stop; confirm there that the files wait. -->
 
 Live check: start the server with `-Dlinearmc.coupled-save.debug=true` (one
 `[coupled-save-debug]` INFO line per barrier and per staged file written; off
@@ -328,7 +322,7 @@ mined or picked up just before a crash can still be lost, because a chunk can
 become durable on its own after the capture), and it is not one cut across
 regions: an item that moves between two regions between their captures can
 be in both or neither. `coupled-save.interval` is also how far a player file
-can lag behind its chunks. Saves outside a capture (the stop path, a plugin
+can lag behind its chunks. Saves outside a capture (a plugin
 calling `saveData` from another thread, `Server#savePlayers`, any player save
 during `save-off`) are written at once as before; they replace a staged save
 of the same player, never the other way round. On an ANVIL world the barrier
@@ -340,8 +334,8 @@ region thread. See `limitations.md`.
 Plugins are disabled before the server's final world save, so disabling the
 plugin only drains what is dirty at that moment. The real stop barrier runs
 after the final save and region I/O flush (`MinecraftServerMixin`, right
-before `onServerExit()`), and the boot log prints `stop barrier armed`. A
-clean stop without `save-all` loses nothing (`scripts/migration-smoke.sh`,
+before `onServerExit()`), and the log says `LinearMC: final stop drain
+complete`. A clean stop without `save-all` loses nothing (`scripts/migration-smoke.sh`,
 marker D).
 
 ## Example

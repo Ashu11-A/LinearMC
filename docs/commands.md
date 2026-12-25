@@ -100,7 +100,6 @@ Only one conversion can run per storage folder at a time. A second `--execute` o
 The dry-run list is made from file names and layouts, without reading the chunks. It can therefore include a region that the real run skips or reports as FAILED.
 
 Every leg converts all three storage folders of the world (`region/`, `entities/`, `poi/`), so a full revert to `.mca` leaves nothing behind. Converting `entities/` and `poi/` while the server runs touches files the server reopens often, so prefer a quiet server (or convert right after a restart), and follow the backup rule above.
-<!-- TODO(E3, E4, E5): the leg gives the core the list of worlds and folders; confirm on each leg. -->
 
 ## Queue
 

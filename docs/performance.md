@@ -17,6 +17,17 @@ All numbers in this section are **synthetic**. One generated region with 1,024 c
 | File size | 3.695 MiB | 3.741 MiB | 3.741 MiB |
 
 The gain comes from doing less work: only the buckets that changed are compressed, and only the bucket that is needed is opened.
+<!-- TODO(core benchmark): this run did not use the LZ4 1.10.1 that the release ships. Repeat it with the released libraries. -->
+
+## Speed of a chunk write
+
+On every leg the server now hands a chunk to the core as it is. Before, the Horizon plugin got it compressed for `.mca`, unpacked it and compressed it again. Also synthetic: 1,024 generated chunks (42.5 MiB) with the classes of Paper 26.1.2, median CPU time of 21 rounds on one thread, without the save of the file. Both columns end in the Kotlin core, so the difference is that detour alone.
+
+| `.mca` compression of the server | With the detour | Without it |
+| --- | --- | --- |
+| deflate (the default) | 963.9 ms | 150.0 ms |
+| lz4 | 237.4 ms | 158.7 ms |
+| none | 170.7 ms | 152.6 ms |
 
 ## Where there is no gain
 
@@ -61,5 +72,3 @@ The old version kept nearly all of this outside the Java heap. The Kotlin versio
 - Shared disks, network filesystems and storage shared by several servers.
 
 Judge a rollout by normal play after warm-up, not by one-time conversion or first-minute numbers.
-
-<!-- TODO(E3, E4, E5): how each leg hands a chunk to the core (before or after the .mca compression) decides the cost per write; nothing about it is measured yet. -->

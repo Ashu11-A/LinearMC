@@ -15,14 +15,14 @@ plain `vX.Y.Z` tag. A release tag is always `vX.Y.Z-release.N`.
 
 ## Asset names
 
-Asset filenames carry the base version (`1.1.4`), and the tag carries the
-release counter (`v1.1.4-release.1`). The release body writes the upstream
+Asset filenames carry the base version (`2.0.0`), and the tag carries the
+release counter (`v2.0.0-release.1`). The release body writes the upstream
 build as `#N`, but GitHub rewrites a literal `#` in an asset filename, so the
 filename spells it `+build.N`. GitHub keeps the `+`, which is semver build
 metadata.
 
 Examples:
 
-- `linearmc-folia-26.3-1.3.0+build.8.jar`
-- `linearmc-canvas-26.3-1.1.4+build.1010.jar`
-- `linearmc-horizon-26.1-26.3-1.1.4+build.74.jar`
+- `linearmc-folia-26.3-2.0.0+build.30.jar`
+- `linearmc-canvas-26.3-2.0.0+build.1060.jar`
+- `linearmc-horizon-26.1-26.3-2.0.0+build.90.jar`
