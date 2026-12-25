@@ -1,13 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: LinearMC <linearmc@users.noreply.github.com>
-Date: Wed, 25 Nov 2026 12:00:00 -0300
-Subject: [PATCH] LinearMC: net/minecraft/stats/ServerStatsCounter.java
+Linear: atomic writes, held back until the chunks of the region are on disk
 
-durable-player-data: stats replaced atomically (core PlayerFileDurability.newWriter).
-Same hunk as Folia minecraft-0019.
-Coupled save (2026-11-26, same hunks as Folia minecraft-0020 / paper-0013): see net.linear.save.CoupledSave.
----
 diff --git a/net/minecraft/stats/ServerStatsCounter.java b/net/minecraft/stats/ServerStatsCounter.java
+index f5beb001b9..e3ac9e52e6 100644
 --- a/net/minecraft/stats/ServerStatsCounter.java
 +++ b/net/minecraft/stats/ServerStatsCounter.java
 @@ -65,8 +65,8 @@ public class ServerStatsCounter extends StatsCounter {
@@ -16,8 +10,8 @@ diff --git a/net/minecraft/stats/ServerStatsCounter.java b/net/minecraft/stats/S
          this.file = file;
 -        if (Files.isRegularFile(file)) {
 -            try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-+        if (net.linear.io.PlayerFileDurability.isReadable(file)) { // Linear - coupled save: a staged save is newer than the file
-+            try (Reader reader = net.linear.io.PlayerFileDurability.newReader(file, StandardCharsets.UTF_8)) { // Linear - coupled save
++        if (io.linearmc.save.PlayerFiles.isReadable(file)) { // Linear
++            try (Reader reader = io.linearmc.save.PlayerFiles.reader(file, StandardCharsets.UTF_8)) { // Linear
                  JsonElement element = StrictJsonParser.parse(reader);
                  this.parse(server.getFixerUpper(), element);
              } catch (IOException e) {
@@ -26,7 +20,7 @@ diff --git a/net/minecraft/stats/ServerStatsCounter.java b/net/minecraft/stats/S
              FileUtil.createDirectoriesSafe(this.file.getParent());
  
 -            try (Writer writer = Files.newBufferedWriter(this.file, StandardCharsets.UTF_8)) {
-+            try (Writer writer = net.linear.io.PlayerFileDurability.newWriter(this.file, StandardCharsets.UTF_8)) { // Linear - durable-player-data: atomic replace
++            try (Writer writer = io.linearmc.save.PlayerFiles.writer(this.file, StandardCharsets.UTF_8)) { // Linear
                  GSON.toJson(this.toJson(), GSON.newJsonWriter(writer));
              }
          } catch (IOException | JsonIOException e) {

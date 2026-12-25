@@ -1,41 +1,45 @@
+Linear: keys of canvas-worlds.yml and of each canvas-patch.yml, published when a world is built and at each reload
+
 diff --git a/canvas-server/src/main/java/io/canvasmc/canvas/WorldConfig.java b/canvas-server/src/main/java/io/canvasmc/canvas/WorldConfig.java
-index 15cdf599..e08664f1 100644
+index 94dff90f11..acecda7ef9 100644
 --- a/canvas-server/src/main/java/io/canvasmc/canvas/WorldConfig.java
 +++ b/canvas-server/src/main/java/io/canvasmc/canvas/WorldConfig.java
-@@ -198,6 +198,39 @@ public class WorldConfig extends Part {
+@@ -150,6 +150,12 @@ public class WorldConfig extends Part {
+                 result[0] = instance;
+ 
+                 instance.onLoad(level);
++                // Linear start - before the world opens its storage, and again at each reload
++                io.linearmc.config.Config.world(
++                    MinecraftServer.getServer().storageSource.getDimensionPath(dimension),
++                    new io.linearmc.config.WorldValues(String.valueOf(instance.regionFormat.format), instance.regionFormat.compressionLevel, instance.regionFormat.crashOnBrokenSymlink)
++                );
++                // Linear end
+             },
+             Style.create()
+                 .literal("Patch configuration file for world " + dimension.identifier()).endLine()
+@@ -206,6 +212,28 @@ public class WorldConfig extends Part {
          option("regionBars").docs("Region resource bars config. You can toggle these on players with the \"/regionbar\" command");
      }
  
 +    public RegionFormat regionFormat = new RegionFormat();
 +    public static class RegionFormat extends Part {
++
 +        {
 +            option("format")
 +                .docs(
-+                    Style.wrap(
-+                        "Region file format for new writes: LINEAR (compact) or ANVIL (default).",
-+                        "Reads probe both extensions, so flipping is safe in either direction."
-+                    )
++                    "Format of new region files: LINEAR (default) or ANVIL. B_LINEAR is read as LINEAR.",
++                    "Existing files are read in any format, so changing this never hides data."
 +                );
 +            option("compressionLevel")
 +                .docs(
-+                    Style.wrap(
-+                        "zstd compression level for Linear flushes, 1-22. Out-of-range",
-+                        "values fall back to 6. Levels 12 and above are unsafe (shutdown",
-+                        "time) — do not use."
-+                    )
++                    "zstd compression level for Linear files, 1-22 (default 6). Out-of-range values fall back",
++                    "to 6. Levels 12 and above are unsafe (shutdown time) — do not use."
 +                );
-+            option("crashOnBrokenSymlink")
-+                .docs(
-+                    Style.wrap(
-+                        "Halt on a broken region symlink instead of warning. LINEAR only."
-+                    )
-+                );
++            option("crashOnBrokenSymlink").docs("Halt on a broken region symlink instead of warning (default true). LINEAR only.");
 +        }
 +
-+        public net.linear.RegionFileFormat format = net.linear.RegionFileFormat.LINEAR;
-+
++        public io.papermc.paper.configuration.type.RegionFileFormat format = io.papermc.paper.configuration.type.RegionFileFormat.LINEAR;
 +        public int compressionLevel = 6;
-+
 +        public boolean crashOnBrokenSymlink = true;
 +    }
 +

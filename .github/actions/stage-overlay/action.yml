@@ -23,7 +23,7 @@ inputs:
     required: false
     default: fork
   include-tests:
-    description: Stage tests/** into canvas-server/src/test/java (preserving packages). Keep 'true' for compile/test jobs.
+    description: Stage the suite in tests/ into canvas-server/src/test/java. The tests themselves are in the jar of the adapter. Keep 'true' for compile/test jobs.
     required: false
     default: 'true'
 
@@ -38,6 +38,6 @@ runs:
         CANVAS_DIR: ${{ inputs.canvas-dir }}
         INCLUDE_TESTS: ${{ inputs.include-tests }}
       run: |
-        # Same script as local builds (check-gated overlay, core, paper-server files, deps, tests).
+        # Same script as local builds (check-gated overlay, paper-server file, adapter jar, test suite).
         bash "$SUPPLEMENT_DIR/scripts/stage.sh" canvas "$CANVAS_DIR" --line "$VERSION" --overlay-only \
           $([ "$INCLUDE_TESTS" = true ] || echo --no-tests)

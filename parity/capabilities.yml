@@ -13,213 +13,210 @@ legs: [folia, canvas, horizon]
 aliases:
   "@F/": versions/servers/26.3/folia/patches/
   "@C/": versions/servers/26.3/canvasmc/
-  "@CH/": versions/servers/26.3/canvasmc/
-  "@CMD/": versions/servers/26.3/canvasmc/paper-server/src/main/java/io/papermc/paper/command/
   "@H/": versions/plugins/horizon/1.0.0/src/
   "@HM/": versions/plugins/horizon/1.0.0/src/main/java/io/linearmc/horizon/
   "@HP/": versions/plugins/horizon/1.0.0/src/plugin/java/io/linearmc/horizon/
   "@core/": linear-core/
-  "@RFS": versions/servers/26.3/canvasmc/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch
 
 capabilities:
   - id: write-formats
     title: Write ANVIL, LINEAR (V1) and B_LINEAR (+ .swp) region files
     folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#import net.linear.probe.AbstractRegionFileFactory; // Linear"], test: CoreFactoryTest}
-    canvas: {ev: ["@RFS#AbstractRegionFileFactory.get(regionPath"], test: CoreFactoryTest}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.server.HostFiles.open(this.info, regionPath, this.folder, this.sync)", "@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.server.HostFiles.startWrite(regionFile, compound, pos)"], test: HookTest LayoutTest}
     horizon: {ev: ["@HM/mixins/RegionFileStorageMixin.java#return HorizonSeams.openRegion(", "@HM/HorizonSeams.java#return new HorizonLinearRegionFile(path, level);", "@HM/HorizonSeams.java#return new HorizonBufferedRegionFile(path, level);"], test: LinearFormatPolicyTest}
 
   - id: read-all-layouts
     title: Read V1/V2/V3, Pumpkin and DivineMC files (auto-detected)
     core: ["@core/codec/src/net/linear/versions/RegionFormatDetector.java#class RegionFormatDetector"]
     folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#AbstractRegionFileFactory.get("], test: RegionFormatDetectorTest PumpkinLinearTest}
-    canvas: {ev: ["@RFS#AbstractRegionFileFactory.get(regionPath"], test: RegionFormatDetectorTest PumpkinLinearTest}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.server.HostFiles.open(this.info, regionPath, this.folder, this.sync)"], test: LayoutTest SwapReaderTest}
     horizon: {ev: ["@HM/HorizonLinearRegionFile.java#class HorizonLinearRegionFile"], test: RegionFormatDetectorTest PumpkinLinearTest}
 
   - id: read-existing-other-format
     title: An existing region in another format is found, never regenerated (incl. mid-conversion)
     core: ["@core/format/src/net/linear/probe/LinearStorageProbe.java#public static Path probeExisting"]
     folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#net.linear.probe.LinearStorageProbe.probeExisting("], test: LinearStorageProbeTest, test_gap: "live migration-smoke on the fork jar (PASS 2026-11-10, not in CI)"}
-    canvas: {ev: ["@RFS#net.linear.probe.LinearStorageProbe.probeExisting("], test: LinearStorageProbeTest, test_gap: "live migration-smoke on the fork jar (PASS 2026-11-10, not in CI)"}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.server.HostFiles.name(this.folder", "@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.server.HostFiles.exists(regionPath)"], test: HookTest RegionsTest, test_gap: "live: not run again on the Kotlin jar yet"}
     horizon: {ev: ["@HM/mixins/RegionFileStorageMixin.java#private String linear$existingFirstName"], test: LinearStorageProbeTest MixinDescriptorsTest}
 
   - id: no-split-regions
     title: A write to an existing region lands in that file (no new .linear beside an .mca)
     core: ["@core/format/src/net/linear/probe/LinearStorageProbe.java#public static String resolveFileName"]
     folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#LinearStorageProbe.resolveFileName("], test: LinearStorageProbeTest}
-    canvas: {ev: ["@RFS#LinearStorageProbe.resolveFileName("], test: LinearStorageProbeTest}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.server.HostFiles.name(this.folder"], test: HookTest RegionsTest}
     horizon: {ev: ["@HM/mixins/RegionFileStorageMixin.java#LinearStorageProbe.resolveFileName("], test: LinearStorageProbeTest}
 
   - id: storage-folders
     title: region/, entities/ and poi/ all go through the Linear dispatch
     folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#final net.linear.RegionFileFormat format, // Linear - world region format"], test_gap: "live entities/poi assertion in migration-smoke"}
-    canvas: {ev: ["@CH/overlay/nms/net_minecraft_world_entity_ai_village_poi_PoiManager.java.patch#final net.linear.RegionFileFormat format, // Linear - threaded from ChunkMap"], test_gap: "live entities/poi assertion in migration-smoke"}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.server.HostFiles.name(this.folder", "@C/overlay/config/io_canvasmc_canvas_WorldConfig.java.patch#io.linearmc.config.Config.world("], test: ConfigTest, test_gap: "live: not run again on the Kotlin jar yet"}
     horizon: {ev: ["@HM/mixins/RegionFileStorageMixin.java#@Mixin(RegionFileStorage.class)"], test_gap: "live entities/poi assertion in migration-smoke (entities converted on Canvas 2026-11-10)"}
 
   - id: default-format-linear
     title: Shipped default format is LINEAR
     folia: {ev: ["@F/paper-0010-Linear-default-format.patch#public RegionFileFormat format = RegionFileFormat.LINEAR;"], test_gap: "assert the default in LinearGlobalConfigTest"}
-    canvas: {ev: ["@CH/overlay/config/io_canvasmc_canvas_WorldConfig.java.patch#public net.linear.RegionFileFormat format = net.linear.RegionFileFormat.LINEAR;"], test_gap: "assert the default in a Canvas config test"}
+    canvas: {ev: ["@C/overlay/config/io_canvasmc_canvas_WorldConfig.java.patch#RegionFileFormat format = io.papermc.paper.configuration.type.RegionFileFormat.LINEAR;"], test: CanvasTest}
     horizon: {ev: ["@H/plugin/resources/config.yml#  format: LINEAR"], test: LinearConfigLoaderTest}
 
   - id: per-world-format
     title: Format and compression level configurable per world
     folia: {ev: ["@F/paper-0008-Linear-config.patch#public RegionFormat regionFormat;"], test: LinearGlobalConfigTest}
-    canvas: {ev: ["@CH/overlay/config/io_canvasmc_canvas_WorldConfig.java.patch#public int compressionLevel = 6;"], test: LinearGlobalConfigTest}
+    canvas: {ev: ["@C/overlay/config/io_canvasmc_canvas_WorldConfig.java.patch#public RegionFormat regionFormat = new RegionFormat();", "@C/overlay/config/io_canvasmc_canvas_WorldConfig.java.patch#io.linearmc.config.Config.world("], test: CanvasTest ConfigTest}
     horizon: {ev: ["@HP/LinearConfigLoader.java#LinearFileConfig.setWorldValues(worldValues(", "@HM/mixins/RegionFileStorageMixin.java#LinearFileConfig.fileFormatFor(scope)"], test: LinearConfigLoaderTest LinearFileConfigTest LinearFolderNamesTest}
 
   - id: global-flush-keys
     title: flush-frequency, flush-max-threads, compression-workers, long-distance-matching, crash-on-broken-symlink
     folia: {ev: ["@F/paper-0008-Linear-config.patch#public int flushFrequency = 10;", "@F/paper-0008-Linear-config.patch#public boolean crashOnBrokenSymlink = true;"], test: LinearGlobalConfigTest}
-    canvas: {ev: ["@C/overlay/config/io_canvasmc_canvas_GlobalConfiguration.java.patch#public long flushFrequency = 10L;", "@RFS#public final boolean linearCrashOnBrokenSymlink;"], test: LinearGlobalConfigTest}
+    canvas: {ev: ["@C/overlay/config/io_canvasmc_canvas_GlobalConfiguration.java.patch#public long flushFrequency = 10L;", "@C/overlay/config/io_canvasmc_canvas_WorldConfig.java.patch#public boolean crashOnBrokenSymlink = true;"], test: CanvasTest ConfigTest}
     horizon: {ev: ["@H/plugin/resources/config.yml#long-distance-matching: 0", "@HM/mixins/RegionFileStorageMixin.java#LinearFileConfig.resolveCrashOnBrokenSymlink()"], test: LinearFormatPolicyTest}
 
   - id: sysprop-overrides
     title: -Dlinearmc.format / compression-level / implementation / grid-size override config
     core: ["@core/config/src/net/linear/config/LinearPolicy.java#SYSPROP_FORMAT"]
     folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#net.linear.config.LinearPolicy.resolveFormatWithOverride(linearSysFormat"], test: LinearPolicyTest}
-    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_level_ServerChunkCache.java.patch#System.getProperty(net.linear.config.LinearPolicy.SYSPROP_FORMAT)"], test: LinearPolicyTest}
+    canvas: {ev: ["@C/overlay/config/io_canvasmc_canvas_WorldConfig.java.patch#io.linearmc.config.Config.world("], test: ConfigTest}
     horizon: {ev: ["@HP/LinearPlugin.java#LinearFileConfig.overrideLineIfNeeded(LinearPolicy.SYSPROP_FORMAT)"], test: LinearPolicyTest LinearFormatPolicyTest}
 
   - id: writer-keys-and-override-log
     title: implementation / grid-size config keys take effect, bad values warn, sysprop overrides are logged
     core: ["@core/config/src/net/linear/config/LinearFileConfig.java#public static void pushWriterValues"]
     folia: {ev: ["@F/paper-0008-Linear-config.patch#LinearFileConfig.pushWriterValues(this.implementation, this.gridSize, LOGGER::warn, LOGGER::info);"], test: LinearFileConfigTest}
-    canvas: {ev: ["@C/overlay/config/io_canvasmc_canvas_GlobalConfiguration.java.patch#public String implementation = \"V1\";", "@C/overlay/config/io_canvasmc_canvas_GlobalConfiguration.java.patch#LinearFileConfig.pushWriterValues("], test: LinearFileConfigTest}
+    canvas: {ev: ["@C/overlay/config/io_canvasmc_canvas_GlobalConfiguration.java.patch#io.linearmc.config.Config.publish(values, java.util.Map.of(), LOGGER::warn);"], test: ConfigTest}
     horizon: {ev: ["@HP/LinearConfigLoader.java#LinearFileConfig.pushWriterValues("], test: LinearFileConfigTest LinearConfigLoaderTest}
 
   - id: commands
     title: /linearstats [filter], /linear stats [world] | help | queue ... | convert (dry-run default)
     core: ["@core/command/src/net/linear/command/parse/LinearCommandParser.java#class LinearCommandParser"]
     folia: {ev: ["@F/paper-0009-Linear-linearstats.patch#new LinearCommandParser().parse(args)"], test: LinearCommandBindingTest LinearStatsCommandTest}
-    canvas: {ev: ["@CMD/CommandLinear.java#new LinearCommandParser().parse(args)"], test: LinearCommandBindingTest LinearStatsCommandTest}
+    canvas: {ev: ["@C/overlay/paper/io_papermc_paper_command_PaperCommands.java.patch#io.linearmc.server.BukkitCommand.linear()"], test: HookTest CommandTest}
     horizon: {ev: ["@HP/LinearCommand.java#LinearCommandParser", "@HP/LinearPlugin.java#new LinearStatsCommand(this)"], test: LinearCommandTest LinearBrigadierTest LinearStatsCommandTest}
 
   - id: convert-all-storage-folders
     title: /linear convert covers region/, entities/ and poi/ (full revert possible)
     folia: {ev: ["@F/paper-0009-Linear-linearstats.patch#for (String folder : LinearFolderNames.STORAGE_FOLDERS)"], test: LinearCommandBindingTest}
-    canvas: {ev: ["@CMD/CommandLinear.java#STORAGE_FOLDERS"], test: LinearCommandBindingTest}
+    canvas: {ev: ["@C/overlay/paper/io_papermc_paper_command_PaperCommands.java.patch#io.linearmc.server.BukkitCommand.linear()"], test: CommandTest}
     horizon: {ev: ["@HP/LinearCommand.java#for (String name : LinearFolderNames.STORAGE_FOLDERS)"], test_gap: "LinearCommandTest for resolveStorageFolders + live --to-mca revert"}
 
   - id: convert-job-concurrency
     title: One convert per storage folder; a busy folder rejects --execute before any job is queued
     core: ["@core/command/src/net/linear/command/queue/FolderClaims.java#public static Path claimAll"]
     folia: {ev: ["@F/paper-0009-Linear-linearstats.patch#FolderClaims.claimAll(folders)"], test: FolderClaimsTest}
-    canvas: {ev: ["@CMD/CommandLinear.java#FolderClaims.claimAll(folders)"], test: FolderClaimsTest}
+    canvas: {ev: ["@C/overlay/paper/io_papermc_paper_command_PaperCommands.java.patch#io.linearmc.server.BukkitCommand.linear()"], test: CommandTest}
     horizon: {ev: ["@HP/LinearCommand.java#FolderClaims.claimAll(storageFolders)"], test: FolderClaimsTest}
 
   - id: convert-level-sysprop
     title: /linear convert level honours -Dlinearmc.compression-level
     folia: {ev: ["@F/paper-0009-Linear-linearstats.patch#System.getProperty(LinearPolicy.SYSPROP_LEVEL)"], test: LinearCommandBindingTest}
-    canvas: {ev: ["@CMD/CommandLinear.java#System.getProperty(LinearPolicy.SYSPROP_LEVEL)"], test: LinearCommandBindingTest}
+    canvas: {ev: ["@C/overlay/paper/io_papermc_paper_command_PaperCommands.java.patch#io.linearmc.server.BukkitCommand.linear()"], test: CommandTest}
     horizon: {ev: ["@HP/LinearCommand.java#private static int effectiveConvertLevel"], test: LinearPolicyTest, test_gap: "LinearCommandTest for the override line"}
 
   - id: permission-semantics
     title: One permission rule on every leg (core LinearPermissions.allows; docs/commands.md table)
     core: ["@core/command/src/net/linear/command/parse/LinearPermissions.java#public static boolean allows"]
     folia: {ev: ["@F/paper-0009-Linear-linearstats.patch#LinearPermissions.Action.LINEAR_STATS"], test: LinearPermissionsTest}
-    canvas: {ev: ["@CMD/CommandLinear.java#LinearPermissions.Action.LINEAR_STATS"], test: LinearPermissionsTest}
+    canvas: {ev: ["@C/overlay/paper/io_papermc_paper_command_PaperCommands.java.patch#io.linearmc.server.BukkitCommand.linear()", "@C/overlay/paper/io_papermc_paper_command_PaperCommands.java.patch#io.linearmc.server.BukkitCommand.stats()"], test: CommandTest}
     horizon: {ev: ["@HP/LinearCommand.java#LinearPermissions.Action.ROOT"], test: LinearPermissionsTest LinearBrigadierTest}
 
   - id: flush-unlock
     title: Region-cache eviction close runs outside the storage lock
     folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#AbstractRegionFile evicted = null;"], test: LinearFlushUnlockTest}
-    canvas: {ev: ["@RFS#evicted = evictedOpt.get();"], test: LinearFlushUnlockTest}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.server.HostFiles.retire(evicted.get());", "@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.server.HostFiles.drain();"], test: HookTest RegionsTest}
     horizon: {ev: ["@HM/mixins/RegionFileStorageMixin.java#private void linear$deferEvictionClose", "@HM/DeferredRegionCloses.java#public static void awaitPending"], test: MixinDescriptorsTest, test_gap: "concurrency test: eviction close never under the monitor, reopen waits"}
 
   - id: save-all-forced-flush
     title: /save-all (flush) forces every dirty Linear file to disk
     core: ["@core/flush/src/net/linear/flush/FlushReports.java#public static void onSave"]
     folia: {ev: ["@F/minecraft-0017-Linear-save-drain.patch#net.linear.LinearFlushCoordinator.flushAllDirty(true);"], test: LinearSaveDrainTest}
-    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_level_ServerChunkCache.java.patch#net.linear.LinearFlushCoordinator.flushAllDirty(true);"], test: LinearSaveDrainTest}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_level_ServerChunkCache.java.patch#if (flushStorage) io.linearmc.flush.FolderFlush.flushAll(true);"], test: HookTest FolderFlushTest}
     horizon: {ev: ["@HM/mixins/ServerChunkCacheMixin.java#FlushReports.FolderDrain.onSave(flushStorage);"], test: MixinDescriptorsTest}
 
   - id: final-stop-drain
     title: Final drain runs AFTER the server's last world save and region I/O flush
     folia: {ev: ["@F/minecraft-0017-Linear-save-drain.patch#net.linear.LinearFlushCoordinator.linear$beginShutdown();"], test: LinearSaveDrainTest}
-    canvas: {ev: ["@C/overlay/nms/io_papermc_paper_threadedregions_RegionShutdownThread.java.patch#linear$beginShutdown"], test: LinearSaveDrainTest}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_MinecraftServer.java.patch#io.linearmc.server.HostSave.beginStop();", "@C/overlay/nms/net_minecraft_server_MinecraftServer.java.patch#io.linearmc.server.HostSave.finishStop();"], test: HookTest FolderFlushTest}
     horizon: {ev: ["@HM/mixins/MinecraftServerMixin.java#private void linear$finalDrainBeforeExit", "@HM/LinearShutdownBarrier.java#FlushReports.FolderDrain.onServerStop();"], test: MixinDescriptorsTest, test_gap: "live clean stop (migration-smoke marker D) not in CI"}
 
   - id: background-flush
     title: Dirty Linear regions reach disk within flush-frequency + 1 s without save, unload or stop (core heartbeat)
     core: ["@core/flush/src/net/linear/flush/FlushHeartbeat.java#public static final String THREAD_NAME", "@core/flush/src/net/linear/LinearFlushCoordinator.java#FlushHeartbeat.ensureStarted("]
     folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#LinearFlushCoordinator.forFolder(this.folder).markDirty(file);"], test: FlushHeartbeatTest, test_gap: "live: scripts/server-smoke.sh unload check"}
-    canvas: {ev: ["@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#LinearFlushCoordinator.forFolder(this.folder).markDirty(file);"], test: FlushHeartbeatTest, test_gap: "live: scripts/server-smoke.sh unload check"}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.server.HostFiles.open(this.info, regionPath, this.folder, this.sync)"], test: FolderFlushTest, test_gap: "live: not run again on the Kotlin jar yet"}
     horizon: {ev: ["@HM/HorizonLinearRegionFile.java#FlushReports.markDirtyForFile(this.realPath.getParent(), this.delegate);"], test: FlushHeartbeatTest, test_gap: "live: scripts/server-smoke.sh unload check"}
 
   - id: startup-conversion
     title: Leftover .mca regions convert automatically at startup, before plugins/worlds load
     core: ["@core/convert/src/net/linear/StartupConversion.java#public static int convertDimension"]
     folia: {ev: ["@F/paper-0011-Linear-startup-conversion.patch#class LinearStartupConversion"], test: LinearStartupConversionTest}
-    canvas: {ev: ["@C/paper-server/src/main/java/io/papermc/paper/linear/LinearStartupConversion.java#for (final String folderName : STORAGE_FOLDERS)"], test: LinearStartupConversionTest}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_dedicated_DedicatedServer.java.patch#io.linearmc.server.StartupHost.run(this)"], test: HookTest ConverterTest}
     horizon: {ev: ["@HM/mixins/DedicatedServerMixin.java#LinearStartup.runPrePluginConversion("], test: StartupConversionTest}
 
   - id: force-upgrade
     title: --forceUpgrade / --recreateRegionFiles see .linear files
     folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#RegionStorageUpgrader"], test_gap: "share RegionStorageUpgraderScanTest with Folia"}
-    canvas: {ev: ["@C/overlay/nms/net_minecraft_util_worldupdate_RegionStorageUpgrader.java.patch#import net.linear.probe.AbstractRegionFileFactory; // Linear"], test: RegionStorageUpgraderScanTest}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_util_worldupdate_RegionStorageUpgrader.java.patch#io.linearmc.server.HostFiles.list(regionFolder.toFile())", "@C/overlay/nms/net_minecraft_util_worldupdate_RegionStorageUpgrader.java.patch#io.linearmc.server.HostFiles.swap(newFilePath, filePath)"], test: HookTest RegionsTest}
     horizon: {exempt: "Host limit: Paper 26.x (so every Horizon host) stubs --forceUpgrade/--recreateRegionFiles itself; RegionStorageUpgraderMixin is ready if a host re-enables them.", approved: "maintainer, 2026-11-11 (v1.2.0-release.1)"}
 
   - id: flush-event
     title: LinearRegionFlushCompletedEvent fires per flush (Horizon FQN io.linearmc.horizon.event)
     folia: {ev: ["@F/paper-0009-Linear-linearstats.patch#class LinearRegionFlushCompletedEvent"], test: LinearStatsCommandTest}
-    canvas: {ev: ["@CH/paper-server/src/main/java/io/papermc/paper/linear/LinearFlushBridge.java#LinearRegionFlushCompletedEvent"], test: LinearStatsCommandTest}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_dedicated_DedicatedServer.java.patch#io.linearmc.server.StartupHost.run(this)"], test: FolderFlushTest}
     horizon: {ev: ["@HP/LinearPlugin.java#LinearFlushCoordinator.linear$setFlushListener(this::fireFlushEvent);"], test_gap: "plugin listener test"}
 
   - id: cache-counters
     title: /linearstats cache hit/miss and oversize counters are live
     folia: {ev: ["@F/minecraft-0010-Linear-region-observability.patch#reportCacheHit"], test: LinearMeasurementCountersTest}
-    canvas: {ev: ["@RFS#reportCacheHit"], test: LinearMeasurementCountersTest}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.server.HostFiles.count(this.folder, cached);"], test: HookTest}
     horizon: {ev: ["@HM/mixins/RegionFileStorageMixin.java#private Object linear$countedLookup", "@HM/OversizeGate.java#FlushReports.reportOversizeQuietly("], test: MixinDescriptorsTest, test_gap: "live /linear stats hit/miss assertion"}
 
   - id: broken-symlink-halt
     title: A broken linear-family symlink halts the server (crash-on-broken-symlink)
     folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#guardAgainstBrokenSymlinks"], test_gap: "share BrokenSymlinkGuardTest with Folia"}
-    canvas: {ev: ["@RFS#guardAgainstBrokenSymlinks"], test: BrokenSymlinkGuardTest}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.server.HostFiles.name(this.folder"], test: HookTest RegionsTest}
     horizon: {ev: ["@HM/mixins/RegionFileStorageMixin.java#server.halt(false);"], test_gap: "live only (halts, keeps the symlink: tests/sym-paper 2026-11-10)"}
 
   - id: save-all-barrier
     title: save-all flush returns only after every region's chunk writes have landed (chunk I/O fences) and the forced Linear flush (renamed + directory-synced) returned, and then writes <level>/linear-checkpoint/save-all.done {id,startMs,endMs,regions,failed}
     core: ["@core/codec/src/net/linear/save/SaveAllBarrier.java#public static Ticket begin(", "@core/flush/src/net/linear/LinearFlushCoordinator.java#public void flushDirty(boolean force)"]
     folia: {ev: ["@F/minecraft-0019-Linear-save-barrier.patch#SaveAllCommand.register(this.dispatcher); // Folia - region threading // Linear", "@F/minecraft-0019-Linear-save-barrier.patch#private static void linear$saveCurrentRegion(", "@F/minecraft-0009-Linear-region-format.patch#LinearFlushCoordinator.forFolder(this.folder).flushDirty(true);", "@F/minecraft-0020-Linear-coupled-save.patch#io.papermc.paper.linear.LinearCoupledSave.fences(server), net.linear.save.SaveAllBarrier.DEFAULT_WAIT_MILLIS);"], test: LinearSaveBarrierLegTest LinearCoupledSaveLegTest SaveAllMarkerTest SaveBarrierTest, test_gap: "live save-all flush marker check on the fork jar (staging bed, plan rank 2)"}
-    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_commands_SaveAllCommand.java.patch#net.linear.save.SaveAllBarrier.begin(", "@C/overlay/nms/net_minecraft_server_commands_SaveAllCommand.java.patch#private static void linear$saveCurrentRegion(", "@RFS#LinearFlushCoordinator.forFolder(this.folder).flushDirty(true);", "@C/overlay/nms/net_minecraft_server_commands_SaveAllCommand.java.patch#io.papermc.paper.linear.LinearCoupledSave.fences(server), net.linear.save.SaveAllBarrier.DEFAULT_WAIT_MILLIS);"], test: LinearSaveBarrierLegTest LinearCoupledSaveLegTest SaveAllMarkerTest SaveBarrierTest, test_gap: "live save-all flush marker check on the fork jar (staging bed, plan rank 2)"}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_commands_SaveAllCommand.java.patch#io.linearmc.server.RegionSave.run(source, flush);", "@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.flush.FolderFlush.of(this.folder).flush(true);"], test: HookTest SaveBarrierTest CoupledSaveTest, test_gap: "live: not run again on the Kotlin jar yet"}
     horizon: {ev: ["@HM/mixins/SaveAllCommandMixin.java#HorizonSaveBarrier.saveEverything(server, silent, flush, force)", "@HM/HorizonSaveBarrier.java#SaveAllBarrier.begin(server.getWorldPath(LevelResource.ROOT), true, HorizonCoupledSave.fences(server),", "@HM/mixins/RegionFileStorageMixin.java#LinearFlushCoordinator.forFolder(this.folder).flushDirty(true);"], test: HorizonSaveBarrierTest HorizonCoupledSaveTest SaveAllMarkerTest MixinDescriptorsTest, test_gap: "Paper host here (Canvas/Folia hosts: see save-all-barrier-region-hosts); live marker check PASS on Paper, Folia and CanvasMC hosts"}
 
   - id: save-all-barrier-region-hosts
     title: The save-all flush barrier and marker also on region-threaded hosts (Folia, Canvas)
     folia: {ev: ["@F/minecraft-0019-Linear-save-barrier.patch#private static void linear$saveCurrentRegion("], test: LinearSaveBarrierLegTest SaveAllMarkerTest, test_gap: "live-only proof: scripts/save-barrier-smoke.sh on the fork jar PASS (tests/RESULTS.md 2026-11-26)"}
-    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_commands_SaveAllCommand.java.patch#private static void linear$saveCurrentRegion("], test: LinearSaveBarrierLegTest SaveAllMarkerTest, test_gap: "live-only proof: scripts/save-barrier-smoke.sh on the fork jar PASS (tests/RESULTS.md 2026-11-26)"}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_commands_SaveAllCommand.java.patch#io.linearmc.server.RegionSave.run(source, flush);"], test: SaveBarrierTest, test_gap: "live: not run again on the Kotlin jar yet"}
     horizon: {ev: ["@HM/mixins/SaveAllCommandMixin.java#HorizonRegionSaveAll.saveAll(source, source.getServer(), flush);", "@HM/mixins/CommandsMixin.java#SaveAllCommand.register(this.dispatcher);", "@HM/HorizonRegionSaveAll.java#private static void saveCurrentRegion("], test: HorizonSaveBarrierTest MixinDescriptorsTest SaveAllMarkerTest, test_gap: "region API is reflective (absent from the Paper dev bundles); proven live on Horizon on Folia 26.3 and CanvasMC 26.3 hosts (scripts/save-barrier-smoke.sh, tests/RESULTS.md 2026-11-26 round 4)"}
 
   - id: save-off-lease
     title: save-off expires after linear.save-off-max-duration (default 120 s, 0 disables) with a WARN and an ops broadcast
     core: ["@core/codec/src/net/linear/save/SaveOffLease.java#public static synchronized void onAutoSaveChanged("]
     folia: {ev: ["@F/minecraft-0019-Linear-save-barrier.patch#net.linear.save.SaveOffLease.onAutoSaveChanged(enable, success, this::linear$releaseSaveOffLease);", "@F/paper-0012-Linear-save-barrier.patch#public long saveOffMaxDuration = 120;"], test: LinearSaveBarrierLegTest SaveOffLeaseTest, test_gap: "live-only proof: save-barrier-smoke.sh lease phase (20 s) on the fork jar (tests/RESULTS.md round 4)"}
-    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_MinecraftServer.java.patch#net.linear.save.SaveOffLease.onAutoSaveChanged(enable, success, this::linear$releaseSaveOffLease);", "@C/overlay/config/io_canvasmc_canvas_GlobalConfiguration.java.patch#public long saveOffMaxDuration = 120L;"], test: LinearSaveBarrierLegTest SaveOffLeaseTest, test_gap: "live-only proof: save-barrier-smoke.sh lease phase (20 s) on the fork jar (tests/RESULTS.md round 4)"}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_MinecraftServer.java.patch#io.linearmc.server.HostSave.autoSaveChanged(this, enable, success);", "@C/overlay/config/io_canvasmc_canvas_GlobalConfiguration.java.patch#public long saveOffMaxDuration = 120L;"], test: CanvasTest SaveBarrierTest, test_gap: "live: not run again on the Kotlin jar yet"}
     horizon: {ev: ["@HM/mixins/MinecraftServerMixin.java#HorizonSaveBarrier.onAutoSaveChanged(enable, cir.getReturnValueZ());", "@HP/LinearConfigLoader.java#region-format.linear.save-off-max-duration", "@H/plugin/resources/config.yml#save-off-max-duration: 120"], test: HorizonSaveBarrierTest SaveOffLeaseTest MixinDescriptorsTest, test_gap: "live-only proof: save-barrier-smoke.sh lease phase PASS on Paper, Folia and CanvasMC hosts (tests/RESULTS.md round 4)"}
 
   - id: save-off-pauses-player-autosave
     title: The periodic player autosave is skipped while save-off is in effect (vanilla keeps writing player files)
     folia: {ev: ["@F/minecraft-0019-Linear-save-barrier.patch#if (playerSaveInterval > 0 && (region == null || !region.world.noSave)) { // Linear"], test: LinearSaveBarrierLegTest, test_gap: "live: no players/*.dat mtime change during save-off"}
-    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_MinecraftServer.java.patch#playerSaveInterval > 0 && !region.world.noSave) { // Canvas - region threading // Linear"], test: LinearSaveBarrierLegTest, test_gap: "live: no players/*.dat mtime change during save-off"}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_MinecraftServer.java.patch#io.linearmc.server.HostSave.savePlayers(this, this.playerList, playerSaveInterval);"], test: HookTest, test_gap: "live: not run again on the Kotlin jar yet"}
     horizon: {ev: ["@HM/mixins/MinecraftServerMixin.java#private void linear$periodicPlayerSaveRespectsSaveOff(", "@HM/HorizonSaveBarrier.java#if (HorizonCoupledSave.saveOff(server)) {"], test: MixinDescriptorsTest, test_gap: "live: no players/*.dat mtime change during save-off"}
 
   - id: durable-player-data
     title: linear.durable-player-data (default true) - player .dat via .dat_old hard link + one ATOMIC_MOVE, stats/advancements replaced atomically (no fsync on the tick thread; coupled-save writes are forced and directory-synced off-thread), orphan temp files quarantined at boot, WARN on every .dat_old fallback
     core: ["@core/codec/src/net/linear/io/PlayerFileDurability.java#public static void replace(", "@core/codec/src/net/linear/io/AtomicFiles.java#public static BufferedWriter newBufferedWriter("]
     folia: {ev: ["@F/minecraft-0019-Linear-save-barrier.patch#net.linear.io.PlayerFileDurability.replace(realFile, tmpFile, oldFile);", "@F/minecraft-0019-Linear-save-barrier.patch#net.linear.io.PlayerFileDurability.quarantineOrphans(this.playerDir.toPath());", "@F/minecraft-0019-Linear-save-barrier.patch#net.linear.io.PlayerFileDurability.warnDatOldFallback(", "@F/paper-0012-Linear-save-barrier.patch#public boolean durablePlayerData = true;"], test: LinearSaveBarrierLegTest PlayerFileDurabilityTest, test_gap: "live player save + restart on the fork jar"}
-    canvas: {ev: ["@C/overlay/nms/net_minecraft_world_level_storage_PlayerDataStorage.java.patch#net.linear.io.PlayerFileDurability.replace(realFile, tmpFile, oldFile);", "@C/overlay/nms/net_minecraft_stats_ServerStatsCounter.java.patch#net.linear.io.PlayerFileDurability.newWriter(this.file, StandardCharsets.UTF_8)", "@C/overlay/nms/net_minecraft_server_PlayerAdvancements.java.patch#net.linear.io.PlayerFileDurability.newWriter(this.playerSavePath, StandardCharsets.UTF_8)", "@C/overlay/config/io_canvasmc_canvas_GlobalConfiguration.java.patch#public boolean durablePlayerData = true;"], test: LinearSaveBarrierLegTest PlayerFileDurabilityTest, test_gap: "live player save + restart on the fork jar"}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_world_level_storage_PlayerDataStorage.java.patch#io.linearmc.server.PlayerHooks.replace(realFile, tmpFile, oldFile);", "@C/overlay/nms/net_minecraft_world_level_storage_PlayerDataStorage.java.patch#io.linearmc.save.PlayerFiles.quarantine(this.playerDir.toPath());", "@C/overlay/nms/net_minecraft_world_level_storage_PlayerDataStorage.java.patch#io.linearmc.save.PlayerFiles.warnFallback(", "@C/overlay/config/io_canvasmc_canvas_GlobalConfiguration.java.patch#public boolean durablePlayerData = true;"], test: CanvasTest PlayerFilesTest, test_gap: "live: not run again on the Kotlin jar yet"}
     horizon: {ev: ["@HM/mixins/PlayerDataStorageMixin.java#PlayerFileDurability.replace(realFile, tmpFile, oldFile);", "@HM/mixins/PlayerDataStorageMixin.java#PlayerFileDurability.quarantineOrphans(this.playerDir.toPath());", "@HM/mixins/ServerStatsCounterMixin.java#return PlayerFileDurability.newWriter(target, charset);", "@HM/mixins/PlayerAdvancementsMixin.java#return PlayerFileDurability.newWriter(target, charset);", "@HP/LinearConfigLoader.java#region-format.linear.durable-player-data"], test: HorizonSaveBarrierTest PlayerFileDurabilityTest MixinDescriptorsTest, test_gap: "live player save + restart on Paper/Folia/Canvas hosts"}
 
   - id: region-write-durability
     title: Region renames are directory-synced; a zero-length .linear or .b_linear master is moved to .corrupt-<ms>; an unreadable region (B_LINEAR master) is copied to <dimension>/linear-conflicts/ before it can regenerate (be healed); /linear stats shows quarantined=N (both events)
     core: ["@core/codec/src/net/linear/io/DirectoryFsync.java#public static boolean syncQuietly(", "@core/codec/src/net/linear/LinearRegionFile.java#private void quarantineEmpty()", "@core/codec/src/net/linear/LinearRegionFile.java#private void preserveConflictCopy(", "@core/codec/src/net/linear/BufferedLinearRegionFile.java#LinearRegionFile.preserveConflictCopyOf(this.file, this.parentDir, badMaster);", "@core/command/src/net/linear/command/stats/LinearStatsCompact.java# quarantined="]
     folia: {ev: ["@F/minecraft-0009-Linear-region-format.patch#net.linear.probe.AbstractRegionFileFactory.get(file,", "@F/paper-0009-Linear-linearstats.patch#LinearStatsCompact.renderCompact("], test: DurabilityHardeningTest QuarantineStatsTest}
-    canvas: {ev: ["@RFS#AbstractRegionFileFactory.get(regionPath", "@CMD/CommandLinearStats.java#LinearStatsCompact.renderCompact("], test: DurabilityHardeningTest QuarantineStatsTest}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_world_level_chunk_storage_RegionFileStorage.java.patch#io.linearmc.server.HostFiles.open(this.info, regionPath, this.folder, this.sync)", "@C/overlay/paper/io_papermc_paper_command_PaperCommands.java.patch#io.linearmc.server.BukkitCommand.stats()"], test: DurabilityTest CommandTest}
     horizon: {ev: ["@HM/HorizonLinearRegionFile.java#this.delegate = new LinearRegionFile(realPath, level);", "@HP/LinearCommand.java#LinearStatsCompact.renderCompact("], test: DurabilityHardeningTest QuarantineStatsTest}
 
   - id: coupled-save-order
     title: linear.coupled-save.enabled (default true) / .interval (default 20 s) - per region, every chunk holder is saved and the players' .dat/stats/advancements are staged in memory; they are written atomically only after the chunk I/O in flight has landed and the forced storage flush returned (a failed barrier withholds and retries). Logout, Player#saveData and save-all use the same capture, a player leaving a region (cross-region teleport, portal, respawn) triggers a departure capture of the source region, the periodic player autosave is skipped, logins read a staged save first. Player file never newer than its region's chunks; not a cross-region transaction
     core: ["@core/codec/src/net/linear/save/CoupledSave.java#public static Capture begin(final Host host)", "@core/codec/src/net/linear/save/CoupledSave.java#final String fenceState = this.checkFences();", "@core/codec/src/net/linear/io/PlayerFileDurability.java#return AtomicFiles.newBufferedWriter(target, charset, CoupledSave::stageText);"]
     folia: {ev: ["@F/minecraft-0020-Linear-coupled-save.patch#public static void linear$snapshotInFlight(", "@F/minecraft-0020-Linear-coupled-save.patch#if (!io.papermc.paper.linear.LinearCoupledSave.periodic(this)) {", "@F/minecraft-0020-Linear-coupled-save.patch#io.papermc.paper.linear.LinearCoupledSave.save(this.server, player, () -> this.save(player));", "@F/minecraft-0020-Linear-coupled-save.patch#net.linear.save.CoupledSave.stageDat(", "@F/minecraft-0020-Linear-coupled-save.patch#final byte[] staged = net.linear.save.CoupledSave.stagedBytes(", "@F/minecraft-0020-Linear-coupled-save.patch#net.linear.save.CoupledSave.finishShutdown(10_000L);", "@F/paper-0013-Linear-coupled-save.patch#public final class LinearCoupledSave implements CoupledSave.Host {", "@F/paper-0013-Linear-coupled-save.patch#public boolean enabled = true;", "@F/minecraft-0020-Linear-coupled-save.patch#io.papermc.paper.linear.LinearCoupledSave.departure(this);", "@F/paper-0013-Linear-coupled-save.patch#public static void departure(final ServerPlayer player) {"], test: LinearCoupledSaveLegTest CoupledSaveTest, test_gap: "live: player .dat rename never before its region's rename under load with coupled-save.enabled=true (validator ready: scripts/coupled-order-check.py + -Dlinearmc.coupled-save.debug=true; needs a real client session, pending; LoadGen bots write no player files)"}
-    canvas: {ev: ["@CH/overlay/nms/ca_spottedleaf_moonrise_patches_chunk_system_io_MoonriseRegionFileIO.java.patch#public static void linear$snapshotInFlight(", "@C/overlay/nms/net_minecraft_server_MinecraftServer.java.patch#if (!io.papermc.paper.linear.LinearCoupledSave.periodic(this)) {", "@C/overlay/nms/net_minecraft_server_players_PlayerList.java.patch#io.papermc.paper.linear.LinearCoupledSave.save(this.server, player, () -> this.save(player));", "@C/overlay/nms/net_minecraft_world_level_storage_PlayerDataStorage.java.patch#net.linear.save.CoupledSave.stageDat(", "@C/overlay/paper/org_bukkit_craftbukkit_entity_CraftPlayer.java.patch#io.papermc.paper.linear.LinearCoupledSave.save(", "@C/overlay/nms/io_papermc_paper_threadedregions_RegionShutdownThread.java.patch#net.linear.save.CoupledSave.finishShutdown(10_000L);", "@C/paper-server/src/main/java/io/papermc/paper/linear/LinearCoupledSave.java#public final class LinearCoupledSave implements CoupledSave.Host {", "@C/overlay/config/io_canvasmc_canvas_GlobalConfiguration.java.patch#public long interval = 20L;", "@C/overlay/nms/net_minecraft_server_level_ServerPlayer.java.patch#io.papermc.paper.linear.LinearCoupledSave.departure(this);"], test: LinearCoupledSaveLegTest CoupledSaveTest, test_gap: "live: player .dat rename never before its region's rename under load with coupled-save.enabled=true (validator ready: scripts/coupled-order-check.py + -Dlinearmc.coupled-save.debug=true; needs a real client session, pending; LoadGen bots write no player files)"}
+    canvas: {ev: ["@C/overlay/nms/net_minecraft_server_MinecraftServer.java.patch#io.linearmc.server.HostSave.savePlayers(this, this.playerList, playerSaveInterval);", "@C/overlay/nms/net_minecraft_server_players_PlayerList.java.patch#io.linearmc.server.HostSave.save(player, () -> this.save(player));", "@C/overlay/nms/net_minecraft_server_level_ServerPlayer.java.patch#io.linearmc.server.HostSave.leave(this);", "@C/overlay/nms/net_minecraft_world_level_storage_PlayerDataStorage.java.patch#io.linearmc.server.PlayerHooks.save(this.playerDir.toPath(), player)", "@C/overlay/nms/net_minecraft_world_level_storage_PlayerDataStorage.java.patch#io.linearmc.server.PlayerHooks.load(this.playerDir.toPath(), nameAndId, suffix)", "@C/overlay/paper/org_bukkit_craftbukkit_entity_CraftPlayer.java.patch#io.linearmc.server.HostSave.save(this.getHandle(), ", "@C/overlay/config/io_canvasmc_canvas_GlobalConfiguration.java.patch#public boolean enabled = true;"], test: CanvasTest CoupledSaveTest, test_gap: "live: not run again on the Kotlin jar yet"}
     horizon: {ev: ["@HM/HorizonCoupledSave.java#public final class HorizonCoupledSave implements CoupledSave.Host {", "@HM/HorizonSaveBarrier.java#if (HorizonCoupledSave.periodic(server)) {", "@HM/mixins/PlayerListMixin.java#private void linear$coupledLogoutSave(", "@HM/mixins/CraftPlayerMixin.java#private void linear$coupledSaveData(", "@HM/mixins/PlayerDataStorageMixin.java#private void linear$stageInCoupledCapture(", "@HM/mixins/PlayerDataStorageMixin.java#private void linear$readStagedSave(", "@HM/LinearShutdownBarrier.java#net.linear.save.CoupledSave.finishShutdown(10_000L);", "@HP/LinearConfigLoader.java#region-format.linear.coupled-save.enabled", "@HM/mixins/ServerPlayerMixin.java#HorizonCoupledSave.departure((ServerPlayer) (Object) this);"], test: HorizonCoupledSaveTest CoupledSaveTest MixinDescriptorsTest, test_gap: "live: player .dat rename never before its region's rename under load with coupled-save.enabled=true on Paper/Folia/Canvas hosts (validator ready: scripts/coupled-order-check.py; real client session pending); the departure targets (preChangeDimension, respawn) are Folia/Canvas-only (require = 0) and no Paper dev bundle can check them"}

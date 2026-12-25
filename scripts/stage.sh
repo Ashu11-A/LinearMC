@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stage a fork leg exactly as CI does (the CI actions call this script).
 #
-# usage: scripts/stage.sh <folia|canvas> [workdir] [--line <dir>] [--no-apply] [--overlay-only] [--no-tests]
+# usage: scripts/stage.sh <folia|canvas> [workdir] [--line <dir>] [--no-apply] [--overlay-only] [--no-tests] [--adapter-repo <dir>]
 #   folia : clone/reset the pin, copy patches + core + tests, applyAllPatches
 #           (--no-apply: stop before applyAllPatches; CI applies itself)
 #   canvas: clone/reset the pin, applyAllPatches, then the overlay
@@ -13,15 +13,16 @@
 # ./gradlew :folia-server:rebuildAllServerFeaturePatches, copy the patch back.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-LEG="${1:?usage: scripts/stage.sh <folia|canvas> [workdir] [--line <dir>] [--no-apply] [--overlay-only] [--no-tests]}"
+LEG="${1:?usage: scripts/stage.sh <folia|canvas> [workdir] [--line <dir>] [--no-apply] [--overlay-only] [--no-tests] [--adapter-repo <dir>]}"
 shift
-WORK="$ROOT/proof/fork-$LEG"; LINE=""; APPLY=1; OVERLAY_ONLY=0; TESTS=1
+WORK="$ROOT/proof/fork-$LEG"; LINE=""; APPLY=1; OVERLAY_ONLY=0; TESTS=1; ADAPTER_REPO=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --line) LINE="${2:?--line needs a value}"; shift ;;
     --no-apply) APPLY=0 ;;
     --overlay-only) OVERLAY_ONLY=1 ;;
     --no-tests) TESTS=0 ;;
+    --adapter-repo) ADAPTER_REPO="$(realpath "${2:?--adapter-repo needs a value}")"; shift ;;
     -*) echo "unknown flag $1" >&2; exit 2 ;;
     *) WORK="$1" ;;
   esac
@@ -44,6 +45,30 @@ copy_core() { # $1 destination java root; stale core classes of an earlier run a
   rm -rf "$1/net/linear"
   local m
   for m in "$ROOT"/linear-core/*/src/net/linear; do copy_tree "$m" "$1/net/linear"; done
+}
+publish_adapter() { # $1 fork root; the fork resolves io.linearmc:adapter from <fork>/linearmc-repo. Sets ADAPTER_VERSION
+  local found
+  if [ -z "$ADAPTER_REPO" ]; then
+    ADAPTER_REPO="$ROOT/adapter/build/repo"
+    rm -rf "$ADAPTER_REPO"
+    # A fixed version, never a SNAPSHOT: the fork must resolve exactly this jar.
+    LINEARMC_PROJECT_VERSION="${LINEARMC_PROJECT_VERSION:-2.0.0-local}" "$ROOT/versions/plugins/horizon/1.0.0/gradlew" \
+      -p "$ROOT/adapter" publishAdapterPublicationToFolderRepository --console=plain -q
+  fi
+  found="$(find "$ADAPTER_REPO/io/linearmc/adapter" -mindepth 2 -name 'adapter-*.pom' 2>/dev/null)"
+  [ "$(printf '%s' "$found" | grep -c .)" = 1 ] || { echo "$ADAPTER_REPO must have exactly one version of io.linearmc:adapter" >&2; exit 1; }
+  ADAPTER_VERSION="$(basename "$(dirname "$found")")"
+  # paperweight leaves a missing library out of the server without a warning, so look into the jar here.
+  python3 - "${found%.pom}.jar" <<'EOP' || exit 1
+import sys, zipfile
+for jar, needed in (sys.argv[1], 'LinearFile'), (sys.argv[1].replace('.jar', '-tests.jar'), 'HookTest'):
+    names = zipfile.ZipFile(jar).namelist()
+    if f'io/linearmc/server/{needed}.class' not in names or any(n.startswith(('kotlin/', 'net/jpountz/')) for n in names):
+        sys.exit(f'{jar}: wrong adapter jar (no {needed}, or a library that the server has or that is not renamed)')
+EOP
+  rm -rf "$1/linearmc-repo"
+  cp -r "$ADAPTER_REPO" "$1/linearmc-repo"
+  echo "stage: adapter $ADAPTER_VERSION from $ADAPTER_REPO"
 }
 apply_gradle() {
   git -C "$WORK" config user.email >/dev/null || git -C "$WORK" config user.email "stage@linearmc.local"
@@ -92,29 +117,28 @@ apply_family() { # $1 family, $2 git dir; --check the whole family first (never 
   for p in "$LG/overlay/$1"/*.patch; do git -C "$2" apply --check -p1 "$p" || { echo "overlay --check failed: $p" >&2; exit 1; }; done
   for p in "$LG/overlay/$1"/*.patch; do git -C "$2" apply -p1 --whitespace=nowarn "$p"; done
 }
+# Files of an earlier overlay that the patches do not touch.
+git -C "$WORK" clean -fdq -- canvas-server/src
+git -C "$WORK/paper-server" clean -fdq -- src
+publish_adapter "$WORK"
 apply_family nms "$WORK/canvas-server/src/minecraft/java"
-copy_core "$WORK/canvas-server/src/main/java"
 copy_tree "$LG/paper-server/src/main/java" "$WORK/paper-server/src/main/java"
 apply_family paper "$WORK/paper-server"
 apply_family config "$WORK"
-python3 - "$WORK/canvas-server/build.gradle.kts" <<'EOF'
+[ "$TESTS" = 0 ] || copy_tree "$LG/tests" "$WORK/canvas-server/src/test/java"
+python3 - "$WORK/canvas-server/build.gradle.kts" "$ADAPTER_VERSION" "$TESTS" <<'EOF'
 import re, sys
-p = sys.argv[1]
-s = open(p).read()
-zstd = '    implementation("com.github.luben:zstd-jni:1.5.6-8") // Linear - whole-region zstd (same coordinate as the Folia leg)\n'
-openhft = '    implementation("net.openhft:zero-allocation-hashing:2026.0") // Linear - XXH64 (same coordinate as Folia/Horizon)\n'
-if 'zstd-jni' not in s:
-    m = re.search(r'    implementation\("io\.canvasmc\.httpclient:httpclient:[^"]+"\)\n', s)
-    assert m, 'dependency anchor moved; update stage wiring'
-    s = s.replace(m.group(0), m.group(0) + zstd + openhft)
-elif 'zero-allocation-hashing' not in s:
-    m = re.search(r'    implementation\("com\.github\.luben:zstd-jni:[^"]+"\)[^\n]*\n', s)
-    assert m, 'zstd line moved; update stage wiring'
-    s = s[:m.end()] + openhft + s[m.end():]
-open(p, 'w').write(s)
+path, version, tests = sys.argv[1:]
+mark = ' // LinearMC\n'
+text = ''.join(line for line in open(path).read().splitlines(True) if not line.endswith(mark))
+added = [f'implementation("io.linearmc:adapter:{version}")', 'implementation("com.github.luben:zstd-jni:1.5.6-8")', 'implementation("net.openhft:zero-allocation-hashing:2026.0")']
+if tests == '1':
+    added += [f'testImplementation("io.linearmc:adapter:{version}:tests") {{ isTransitive = false }}', 'testRuntimeOnly("net.fabricmc:sponge-mixin:0.17.3+mixin.0.8.7")']
+anchor = re.search(r'    implementation\("io\.canvasmc\.httpclient:httpclient:[^"]+"\)\n', text)
+assert anchor, 'dependency anchor moved; update stage wiring'
+text = text[:anchor.end()] + ''.join(f'    {line}{mark}' for line in added) + text[anchor.end():]
+# A Maven repository, because the build leaves a jar from files(...) out of the server without a warning.
+text += 'repositories { exclusiveContent { forRepository { maven(rootDir.resolve("linearmc-repo")) }; filter { includeGroup("io.linearmc") } } }' + mark
+open(path, 'w').write(text)
 EOF
-rm -rf "$WORK/canvas-server/src/test/java/net/linear"
-if [ "$TESTS" = 1 ]; then
-  copy_tree "$LG/tests" "$WORK/canvas-server/src/test/java"
-fi
 echo "stage: canvas ready"

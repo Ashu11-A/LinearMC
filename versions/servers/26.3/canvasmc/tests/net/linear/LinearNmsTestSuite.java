@@ -1,27 +1,17 @@
 package net.linear;
 
+import org.junit.platform.suite.api.ExcludeClassNamePatterns;
+import org.junit.platform.suite.api.SelectClasses;
 import org.junit.platform.suite.api.SelectPackages;
 import org.junit.platform.suite.api.Suite;
-import org.junit.platform.suite.api.SuiteDisplayName;
 
 /**
- * L3-T1 (SUM): executes the NMS-light Linear unit tests inside the default
- * tasks.test run.
- *
- * <p>Background: folia-server restricts tasks.test to TestSuite classes only,
- * and every upstream suite selects just the org.bukkit, io.papermc.paper and
- * com.destroystokyo.paper packages. Without this suite, the net.minecraft and
- * net.linear tests compile but never execute. The tests themselves carry no
- * environment tag and need only the two-line NMS bootstrap in BeforeAll
- * (see L3-T1 BOOTSTRAP.md), so a plain suite with no tag filter is sufficient
- * and does not disturb the upstream suites.
+ * Runs the tests of the adapter against this server. They come compiled, in its jar of tests, and Gradle runs only
+ * suites. The two classes for the forks are named on their own, so that the suite fails when the jar does not have them.
  */
-@Suite(failIfNoTests = false)
-@SuiteDisplayName("Linear NMS-light unit tests (no server, no datapacks)")
-@SelectPackages({
-    "net.minecraft.world.level.chunk.storage",
-    "net.minecraft.util.worldupdate",
-    "net.linear"
-})
+@Suite
+@SelectPackages("io.linearmc.server")
+@SelectClasses(names = {"io.linearmc.server.HookTest", "io.linearmc.server.CanvasTest"})
+@ExcludeClassNamePatterns(".*\\.ConfigFileTest") // reads the config.yml of the plugin, so it runs with the adapter
 public class LinearNmsTestSuite {
 }

@@ -1,12 +1,15 @@
+Linear: registers /linear and /linearstats
+
 diff --git a/src/main/java/io/papermc/paper/command/PaperCommands.java b/src/main/java/io/papermc/paper/command/PaperCommands.java
-index cf9996228..b8e2d60b7 100644
+index 651f4395ca..dcaddaae6a 100644
 --- a/src/main/java/io/papermc/paper/command/PaperCommands.java
 +++ b/src/main/java/io/papermc/paper/command/PaperCommands.java
-@@ -25,5 +25,7 @@ public final class PaperCommands {
+@@ -24,6 +24,8 @@ public final class PaperCommands {
+     public static void registerCommands(final MinecraftServer server) {
          COMMANDS.put("paper", new PaperCommand("paper"));
          COMMANDS.put("tps", new io.papermc.paper.threadedregions.commands.CommandServerHealth()); // Folia - region threading
-+        COMMANDS.put("linear", new CommandLinear("linear")); // Linear /linear tree (stats/convert/queue/help)
-+        COMMANDS.put("linearstats", new CommandLinearStats("linearstats")); // Linear linearstats (Bukkit command map registration)
++        COMMANDS.put("linear", io.linearmc.server.BukkitCommand.linear()); // Linear
++        COMMANDS.put("linearstats", io.linearmc.server.BukkitCommand.stats()); // Linear
  
          COMMANDS.forEach((s, command) -> {
              server.server.getCommandMap().register(s, "Paper", command);
