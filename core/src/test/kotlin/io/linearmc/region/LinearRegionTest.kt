@@ -64,6 +64,23 @@ class LinearRegionTest {
 		assertTrue(LayoutReader.read(path).frames.all { it == null })
 	}
 
+	@Test
+	fun createAndRest() {
+		val path = folder.resolve("region/r.0.0.linear")
+		val region = open(path)
+		region.create()
+		assertTrue(LayoutReader.read(path).frames.all { it == null })
+		region.write(5, payload(1))
+		region.rest()
+		assertArrayEquals(payload(1), open(path).bytes(5))
+		region.write(6, payload(2))
+		region.create() // the file already exists, so this must not replace it
+		assertArrayEquals(payload(1), open(path).bytes(5))
+		assertArrayEquals(payload(1), region.bytes(5))
+		region.close()
+		assertArrayEquals(payload(2), open(path).bytes(6))
+	}
+
 	// Reading never changes a file, and the first change turns every layout into V3 without losing a chunk or a time.
 	@Test
 	fun everyLayoutIsKeptUntilItChanges() {

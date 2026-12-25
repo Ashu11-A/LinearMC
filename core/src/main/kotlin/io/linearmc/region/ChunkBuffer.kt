@@ -19,7 +19,8 @@ class Packed internal constructor(@JvmField val lz4: ByteArray, @JvmField val si
 		if (length != size) throw IOException("LZ4 block has $length bytes, expected $size")
 	}
 
-	internal fun unpack(): ByteArray = ByteArray(size).also { unpack(it, 0) }
+	@Throws(IOException::class)
+	fun unpack(): ByteArray = ByteArray(size).also { unpack(it, 0) }
 
 	internal fun same(other: Packed): Boolean = size == other.size && (lz4.contentEquals(other.lz4) || unpack().contentEquals(other.unpack()))
 

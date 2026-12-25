@@ -206,6 +206,7 @@ class CommandTest {
 		val name = user.next().substringAfter("Queued ").take(8)
 		assertEquals("conversion already running for ${world.resolve("region")}", reply("convert world --execute"))
 		while ("Working 0% 0/5" !in reply("queue list")) Thread.sleep(5)
+		while (!turns.hasQueuedThreads()) Thread.sleep(5) // a pause before the first file would hold that one too
 		assertTrue(reply("queue pause $name").endsWith(" paused."))
 		assertTrue(reply("queue pause $name").endsWith("from PAUSED"))
 		turns.release(5)

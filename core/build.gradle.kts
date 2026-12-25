@@ -19,7 +19,7 @@ val reference = sourceSets.create("reference") {
 
 dependencies {
 	implementation("com.github.luben:zstd-jni:1.5.6-8")
-	implementation("at.yawk.lz4:lz4-java:1.16.0")
+	implementation("at.yawk.lz4:lz4-java:1.10.1")
 	implementation("net.openhft:zero-allocation-hashing:2026.0")
 	compileOnly("org.slf4j:slf4j-api:2.0.17") // every server ships it
 	"referenceImplementation"("com.github.luben:zstd-jni:1.5.6-8")

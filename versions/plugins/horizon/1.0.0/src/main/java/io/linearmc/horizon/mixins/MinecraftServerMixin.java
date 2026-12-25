@@ -1,7 +1,6 @@
 package io.linearmc.horizon.mixins;
 
-import io.linearmc.horizon.HorizonSaveBarrier;
-import io.linearmc.horizon.LinearShutdownBarrier;
+import io.linearmc.server.HostSave;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.players.PlayerList;
 import org.spongepowered.asm.mixin.Mixin;
@@ -11,57 +10,27 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/**
- * Final stop barrier. Plugins are disabled before the host's final world
- * save, so the drain runs right before {@code onServerExit()}: after
- * {@code saveAllChunks} and the last region I/O flush in Paper's
- * {@code stopServer} and in Folia/Canvas {@code stopPart2}. One site per host,
- * hence {@code require = 1}: a host that moves the call fails the boot loudly.
- */
+/** The stop, {@code save-off} and the periodic save of players. */
 @Mixin(MinecraftServer.class)
-public abstract class MinecraftServerMixin {
+abstract class MinecraftServerMixin {
+	@Inject(method = "stopServer", at = @At("HEAD"))
+	private void linear$beginStop(CallbackInfo info) {
+		HostSave.beginStop();
+	}
 
-    @Inject(
-        method = {"stopServer", "stopPart2"},
-        at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;onServerExit()V"),
-        require = 1
-    )
-    private void linear$finalDrainBeforeExit(final CallbackInfo ci) {
-        LinearShutdownBarrier.finalDrain("before onServerExit");
-    }
+	// After the last chunk write, which is in stopServer on Paper and in stopPart2 on Folia and CanvasMC.
+	@Inject(method = {"stopServer", "stopPart2"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;onServerExit()V"), require = 1)
+	private void linear$finishStop(CallbackInfo info) {
+		HostSave.finishStop();
+	}
 
-    /**
-     * Coupled save (fork parity: {@code CoupledSave.beginShutdown()} in the
-     * forks' stop path): from the start of the stop, player saves are direct
-     * (the stop saves every chunk and player itself); the final drain writes
-     * whatever is still staged ({@code LinearShutdownBarrier.finalDrain}).
-     * Paper's {@code stopServer} is Folia/Canvas stop part 1.
-     */
-    @Inject(method = "stopServer", at = @At("HEAD"))
-    private void linear$coupledSaveStops(final CallbackInfo ci) {
-        net.linear.save.CoupledSave.beginShutdown();
-    }
+	@Inject(method = "setAutoSave(Z)Z", at = @At("RETURN"))
+	private void linear$autoSave(boolean enabled, CallbackInfoReturnable<Boolean> info) {
+		HostSave.autoSaveChanged((MinecraftServer) (Object) this, enabled, info.getReturnValueZ());
+	}
 
-    /**
-     * Save-off lease (fork parity: {@code MinecraftServer.setAutoSave} hunk):
-     * every {@code save-off}/{@code save-on} (command or management API)
-     * arms or disarms the core lease. Same method on Paper, Folia and Canvas.
-     */
-    @Inject(method = "setAutoSave(Z)Z", at = @At("RETURN"))
-    private void linear$saveOffLease(final boolean enable, final CallbackInfoReturnable<Boolean> cir) {
-        HorizonSaveBarrier.onAutoSaveChanged(enable, cir.getReturnValueZ());
-    }
-
-    /**
-     * Periodic player autosave respects {@code save-off} (fork parity:
-     * {@code && !region.world.noSave}). Every host calls
-     * {@code PlayerList.saveAll(int)} from its {@code tickServer}.
-     */
-    @Redirect(
-        method = "tickServer",
-        at = @At(value = "INVOKE", target = "Lnet/minecraft/server/players/PlayerList;saveAll(I)V")
-    )
-    private void linear$periodicPlayerSaveRespectsSaveOff(final PlayerList players, final int interval) {
-        HorizonSaveBarrier.periodicPlayerSave((MinecraftServer) (Object) this, players, interval);
-    }
+	@Redirect(method = "tickServer", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/players/PlayerList;saveAll(I)V"))
+	private void linear$savePlayers(PlayerList players, int interval) {
+		HostSave.savePlayers((MinecraftServer) (Object) this, players, interval);
+	}
 }

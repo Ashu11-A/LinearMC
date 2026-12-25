@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Full local validation of every leg, one Gradle build at a time (fits a
-# ~16 GB workstation): core suites, Horizon tests on every dev bundle + jar,
+# ~16 GB workstation): core and adapter suites, Horizon tests on every dev bundle + jar,
 # Folia fork (stage, compile, Linear suite, paperclip jar), Canvas fork (same),
 # static gates. Results land in proof/validate/<step>.log; a summary prints at
 # the end. Live server checks stay separate (scripts/migration-smoke.sh).
@@ -44,6 +44,12 @@ stop_daemons() { for d in "$ROOT/versions/plugins/horizon/1.0.0" "$ROOT/proof/fo
   [ -x "$d/gradlew" ] && (cd "$d" && ./gradlew --stop -q >/dev/null 2>&1); done; }
 
 step core env CORE_LIBS="$ROOT/proof/corelibs" bash "$ROOT/linear-core/build.sh"
+GRADLE="$ROOT/versions/plugins/horizon/1.0.0/gradlew"
+step kotlin-core "$GRADLE" -p "$ROOT/core" cleanTest test --console=plain && SUMMARY+=("     $(junit_sum "$ROOT/core/build/test-results/test")")
+for props in "$ROOT"/versions/plugins/horizon/upstream.horizon-26.*.properties; do # the oldest one first: it compiles the classes
+  pin="$(grep '^HORIZON_DEV_BUNDLE=' "$props" | cut -d= -f2-)"
+  step "adapter-$pin" "$GRADLE" -p "$ROOT/adapter" cleanTest test --console=plain -PtestBundle="$pin" && SUMMARY+=("     $(junit_sum "$ROOT/adapter/build/test-results/test")")
+done
 
 if [ "$SKIP_HORIZON" = 0 ]; then
   H="$ROOT/versions/plugins/horizon/1.0.0"

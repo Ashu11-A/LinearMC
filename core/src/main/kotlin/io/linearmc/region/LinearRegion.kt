@@ -220,6 +220,22 @@ class LinearRegion private constructor(path: Path, level: Int, image: RegionImag
 		}
 	}
 
+	/** Writes the file of a region that has none yet, so that a search for the region finds it before the first flush. */
+	@Throws(IOException::class)
+	fun create(): Unit = synchronized(flushLock) {
+		if (known) return
+		Files.createDirectories(path.toAbsolutePath().parent)
+		SafeFiles.replace(path) { BucketLayout.write(it, grid, frames, hashes) }
+		known = true
+	}
+
+	/** Saves the region and drops its unpacked chunks. Unlike after [close], it can still be used. */
+	@Throws(IOException::class)
+	fun rest() {
+		flush()
+		trim(0)
+	}
+
 	/** Saves the region and refuses later writes. If that fails the region stays open and dirty, so nothing is lost. */
 	@Throws(IOException::class)
 	override fun close() {

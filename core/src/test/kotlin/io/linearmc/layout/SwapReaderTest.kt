@@ -81,6 +81,9 @@ class SwapReaderTest {
 		assertTrue(image.damaged && image.lost[2] && !image.lost[0])
 		// Two positions can really have equal chunks. Then the swap has both.
 		assertEquals(listOf("a", "b", "b", null), texts(read(masterOf(mapOf(0 to a, 1 to b)), swapOf(mapOf(1 to b, 2 to b)))!!))
+		// Two entries at one sector are not two equal chunks.
+		val shared = swapOf(mapOf(0 to b, 1 to b)).also { it.copyInto(it, 21, 21 + 17, 21 + 2 * 17) }
+		assertEquals(listOf("a", "b", null, null), texts(read(masterOf(mapOf(0 to a, 1 to b)), shared)!!))
 	}
 
 	// A changed seed makes every swap hash fail, but the master at rest does not depend on it.

@@ -131,8 +131,8 @@ class RegionsTest {
 		val before = files(folder)
 		assertThrows(IOException::class.java) { Regions.swap(staged, path(".mca")) }
 		same(before, files(folder))
-		Files.delete(path(".mca"))
-		Files.move(staged, path(".linear"))
+		Regions.release(path(".mca"))
+		assertEquals(path(".linear"), Regions.swap(staged, path(".mca")))
 		assertEquals(path(".linear"), Regions.hosted(path(".mca")), "the region moved after the server saw it")
 	}
 

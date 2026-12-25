@@ -260,6 +260,10 @@ object Regions {
 		target
 	}
 
+	/** Call it when the server will not write to the `.mca` file at [path] any more, so that [swap] may replace it. */
+	@JvmStatic
+	fun release(path: Path): Unit = synchronized(hosted) { hosted.remove(path.toAbsolutePath().normalize()) }
+
 	// Runs action while no conversion replaces or deletes a file. Every folder has the same lock, so action must be short.
 	internal fun <T> locked(action: () -> T): T = synchronized(hosted, action)
 
