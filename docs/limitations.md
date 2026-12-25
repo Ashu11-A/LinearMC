@@ -1,83 +1,90 @@
-# Limitations and open questions
+# Limitations
 
-This page lists what this release does not cover. Read it before a rollout.
+Read this page before you use LinearMC on a server that matters.
 
-## What was not measured
+## What a crash can lose
 
-- Tick timing has not been measured with players connected, and there is no side-by-side comparison with the old format on a warm server. Judge a rollout by the lag players feel on a warm server. Cold-start numbers mislead, because a cold cache and slow first compression make the first minutes look worse than steady state.
-- Nothing above the default compression level has had a multi-day soak. The highest level has booted cleanly and completed a clean manual save, but the cost of running it for days is unknown.
-- Shutdown flush time has a single paired sample, in which the new format took slightly longer. One sample is not enough, so treat shutdown cost as unmeasured.
-- The broken-symlink guard has never fired on a real server; only fixtures test it. When it first fires it will stop the server on purpose, so check your symlinks beforehand.
+A clean `stop` loses nothing, because it waits until everything is on disk. After a crash, a kill or a power cut, changes that were still in memory are gone.
 
-## Where you can run it
+A change waits twice:
 
-- Only local disk on a single node is tested. Shared disks, network filesystems, two servers sharing a world folder and cold archiving are all untested. Never run two servers against the same world folder.
-- There is no cold archiver in this release.
-- `--forceUpgrade` and `--recreateRegionFiles` work only on the Folia and CanvasMC forks, because Paper 26.x disables them on every host the Horizon plugin runs on.
-- Before converting or rolling back, have free space of about two and a half times the current world size, so copies, backups and rewritten files all fit at once.
+1. **Until the server saves the chunk.** In a region with players this happens every [`coupled-save.interval`](configuration.md#settings), 20 seconds by default. In other regions it happens at the autosave of the server or when the chunk unloads. The default of `ticks-per.autosave` in `bukkit.yml` is 6000 ticks, which is 5 minutes at 20 ticks per second.
+2. **Until LinearMC writes the region file.** A coupled save does it at once. Otherwise it happens when the first change is `flush-frequency` seconds old, 10 by default. That is checked every second.
+
+A region file is always replaced as a whole, so a crash leaves the old file or the new one. If the file system refuses to sync a folder, the log says so once, and a power cut can undo the last renames.
+
+### Players and chunks
+
+With `coupled-save` on, which is the default, a player file is never written before the chunks around the player are on disk:
+
+| Just before the crash | After the crash |
+| --- | --- |
+| A player put an item in a chest | The item is not lost. It can exist twice |
+| A player took an item from a chest, mined or picked it up | The item **can be lost**, because a chunk can reach the disk before the player file |
+| An item moved to another region | It can be in both regions or in neither |
+
+The order does not cover:
+
+- a player file that a plugin saves from another thread or with `Server#savePlayers`, and every player save during `save-off`. These are written at once;
+- a region that splits while its player walks away from the part with the change;
+- `World.save()` and the management protocol on CanvasMC with the Horizon plugin. They use the save of CanvasMC, which does not wait for the chunks;
+- `.mca` files in two cases: a power cut can damage a chunk that is being written, as on every server, and the rename of a `.mcc` file is not synced.
+
+When a chunk cannot be written, **all** waiting player files wait with it, without a limit. A crash then takes those players back to their last written file. [Observability](observability.md#log-lines) has the log line to watch for. A `stop` tries for 10 seconds and then writes the player files anyway, with an error in the log.
+
+If LinearMC cannot read the chunk writes of a server version, coupled save stays off and the log says `Coupled save stays OFF`.
+
+Tests of the code cover this order. A run with a real player has not been done yet.
+<!-- TODO(player-order-session.sh): replace the last sentence with the result. -->
+
+### save-all
+
+- On Folia and CanvasMC, `save-all flush` saves each region on its own, not the whole server at one moment. An item that crosses from one region to another during the save can be in both or in neither.
+- On Folia it saves chunks and players. The level data keeps the schedule of Folia, which is the stop. CanvasMC saves that data first.
+- On Folia and CanvasMC it uses classes of the server that can change with a new version. If they are missing, `save-all` fails with an error and saves nothing.
+- During `save-off`, the periodic player save pauses on Paper when any world has saving off. On Folia and CanvasMC only the world of the region counts.
+- `save-off` ends after `save-off-max-duration`, also when a backup is still copying. Set it above your longest backup.
 
 ## Conversion
 
-- In a world set to the new format, leftover `.mca` region files convert automatically at startup, on every leg, before plugins load. A `.b_linear` file is converted in the same pass, but only in a storage folder that still has an `.mca` file. Older `.linear` files are left for their first change. Each file is converted, read back, compared and only then replaces the old one; a failure gets 3 tries, and the server stops if a file still fails. If a folder cannot be processed at all, for example because it cannot be listed, the server logs a WARN and starts, because the `.mca` files in it still work. `/linear convert` converts on demand in either direction.
-- A live `/linear convert --execute` never replaces or deletes an `.mca` region the server opened since startup (a handle to a deleted `.mca` would lose every later write), and it defers a folder that has unsaved changes. A source that changes while it is converted is deferred too. Those files are reported as SKIPPED and kept. To finish them, restart and run the convert again before the region loads. Startup conversion finishes them only in a world set to a linear format, and only into that format.
-- Worlds explicitly set to the old format never convert.
-- The offline two-way converter used for earlier measurements is not part of this repository.
-- Empty (0-byte) files: a `.linear` or `.b_linear` source is renamed to `<name>.corrupt-<epoch ms>` and reported as SKIPPED. An `.mca` source counts as a region without chunks, so it becomes a `.linear` file without chunks and is deleted. Restore such files from a backup before converting if the region had chunks.
-- A chunk that the server itself cannot read from an `.mca` file is not converted. The whole `.mca` is copied to `linear-conflicts/` before it is deleted, and the log says how many chunks were left out.
-- Always confirm a converted copy shows zero differences before trusting it.
-- One region file in the live test world has a permanent compression error and cannot be converted. It stays in the old format, and the server regenerates the affected chunk.
-- A `.linear` file needs no sidecar files for oversized chunks (no `.mcc` files). Converting from `.mca` reads the `.mcc` files but leaves them in the folder; converting to `.mca` creates them again when a chunk needs one. Move them together with the `.mca` files when you move data by hand.
+- **At the start**, each storage folder of a `LINEAR` world that has an `.mca` region is converted. The `.b_linear` files of that folder are converted too. Older `.linear` files are not: each one is rewritten when one of its chunks changes.
+- If a file fails 3 times, the server stops before the worlds load. If a folder cannot be processed at all, the log has a warning and the server starts with the `.mca` files.
+- **While the server runs**, a region is left for later when it has unsaved changes, when it changes during the conversion, or when it is an `.mca` file that the server opened since the start. [Commands](commands.md#check-the-result) shows how to find these files.
+- **Empty files** (0 bytes): a `.linear` or `.b_linear` file is renamed to `<name>.corrupt-<time>`. An `.mca` file becomes a `.linear` file without chunks. In both cases the chunks generate again, so restore such a file from a backup before you convert.
+- **Chunks that the server cannot read** from an `.mca` file are not converted. The whole `.mca` is copied to `linear-conflicts` first, and the log has the number of chunks.
+- **Chunks in `.mcc` files** go into the `.linear` file. The `.mcc` files stay in the folder. A conversion to `.mca` creates them again when a chunk needs one.
+- Have free disk space of about two and a half times the size of the worlds before you convert or go back. The backup, the old files and the new files have to fit.
 
-## Write path edges that lose data
+## Files
 
-- If the chunk stored at one place belongs to another place, the log names the file and both positions. A Linear file has no header to rebuild, so the chunk that should be there is not recovered. Restore the region file from a backup.
-- Chunks larger than 500 megabytes are rejected, not saved.
-- The symlink guard described above stops the server instead of treating a broken link as an empty region and regenerating it.
-- A zero-length `.linear` file (or `.b_linear` master) holds no region data. It is renamed to `<name>.corrupt-<epoch ms>` beside the original (moved, never deleted), an ERROR is logged, `/linear stats` counts it under `q` and `quarantined`, and the region opens empty, so its chunks regenerate unless you restore the file from a backup.
-- A `.linear` file that fails to open (truncated, bad header, bad checksum) is copied to `linear-conflicts/<region|entities|poi>/` beside the storage folder before the error reaches the server, named `<name>.conflict-<mtime ms>-<size>`. The original stays in place; repeated failures of the same file make one copy. A `.b_linear` file and its swap are copied the same way when the `.b_linear` cannot be read. `/linear stats` counts these copies under `c` and `conflicts`.
-- A conversion that finds an unreadable file at the target path of a readable source moves that file to the same folder and converts the source. Its `.swp` and, for an `.mca`, the external chunk files `c.<x>.<z>.mcc` of its 32x32 chunks move with it, named `<moved name>.swp` and `<moved name>.c.<x>.<z>.mcc`; to restore the region, move them all back under their original names. A readable file there is deleted only when the other file holds every one of its chunks byte for byte; otherwise the region is reported FAILED and every file stays.
-- The conflicts folder location is fixed (beside the storage folder, so it travels with world backups); there is no config key to move it. Nothing ever cleans it, and the same is true of `linear-legacy/`.
-- Every checksum is verified when a file opens. If a group of 16 chunks passes its checksum and still cannot be unpacked, reading those chunks fails. The next save to that group copies the file to `linear-conflicts/` and then writes only the new chunks of the group, so the other chunks of the group are only in the copy.
-- If a region cannot be saved when the server drops it from its cache (disk full, read-only folder), it stays in memory, is tried again, and is the one the server gets if it opens that region again. Until a save works, a crash loses its changes.
-- Do not replace region files by hand while their world is loaded. A region that left the cache can stay in memory for a while, and what it has in memory wins over the new file. Unload the world or stop the server first.
+- A chunk over 500 MiB is not saved. The server logs it and deletes the chunk.
+- A Linear region file cannot be larger than 1 GiB. Saving a larger one fails.
+- **A damaged region file** stays where it is, and a copy goes to `linear-conflicts/<folder>/` beside the storage folder. If one group of 16 chunks cannot be unpacked, reading those chunks fails. The next save of that group writes only its new chunks, so the others are then only in the copy.
+- **Nothing cleans** `linear-conflicts`, `linear-legacy` and the `.corrupt-<time>` files. Delete them yourself when you do not need them.
+- A chunk that is stored at the wrong place cannot be repaired. The log names the file and both positions. Restore the file from a backup.
+- **Do not replace region files while the server runs.** What it has in memory wins over your file.
+- A region that cannot be saved stays in memory and is tried again. Until that works, a crash loses its changes.
+- The [check for broken symlinks](configuration.md#broken-symlinks) was only tested with prepared files, never on a real server.
+- Tools that read only `.mca` do not see the chunks in Linear files.
 
 ### Regions still in B_LINEAR
 
-These points apply until a `.b_linear` region was rewritten as `.linear`.
+These points apply until a `.b_linear` region becomes a `.linear` file.
 
-- After a crash, each chunk is taken from the `.b_linear` or from its `.swp`, whichever has the newer time. If the system clock was moved backwards between the two writes, the older chunk can win.
-- A chunk that was cleared just before a crash can come back, because the `.swp` cannot tell a cleared chunk from one that was never saved.
-- A damaged chunk in the `.swp` is replaced by the copy in the `.b_linear`. Without a copy, reading that chunk fails; it is not treated as missing. In both cases the old files stay beside the new `.linear` file, and a conversion of such a region reports FAILED.
-- A `.b_linear.swp` without its `.b_linear` becomes a `.linear` file when the server first uses the folder. If an `.mca` of the same region exists, that one is used and a WARN is logged.
-- A `.swp` with an unreadable header is ignored with a WARN. It is never deleted, but its chunks are not used.
+- A `.b_linear` file and its `.b_linear.swp` belong together. Never move, copy or delete one without the other.
+- After a crash, the newer copy of each chunk is used. If the clock of the computer went back between the two writes, that can be the older one.
+- A chunk that was deleted just before a crash can come back.
+- A damaged chunk in the `.swp` is replaced by the copy in the `.b_linear`. Without that copy, reading the chunk fails. In both cases the old files stay beside the new `.linear` file, and `/linear convert` fails for that region.
+- A `.swp` whose header cannot be read is ignored with a warning. It is not deleted, but its chunks are not used.
+- A `.swp` without its `.b_linear` becomes a `.linear` file when the server first uses the folder. If an `.mca` file has the same region, that one is used, with a warning.
 
-## Settings and rollback
+## Where you can run it
 
-- Some settings of the old writers no longer do anything; `configuration.md` lists them with the defaults.
-- A hard crash, force-kill or host freeze can lose more than `flush-frequency` + 1 second of edits. An edit first waits for the server to hand the chunk to the region file (the chunk autosave, once per `auto-save-interval`, 1200 ticks by default, with a per-tick cap), and only then for the Linear age gate (`flush-frequency` + 1 second, about 11 seconds at the default) and the write itself. Every flush syncs the file and then its folder after the rename, so a flush that finished is on disk. A filesystem that refuses to sync a folder logs one WARN, and then it decides itself when the rename is durable. Saves, chunk unloads and a clean `stop` write everything at once, and a forced flush also waits for flushes that were already running.
-- Player data (`playerdata`, `stats`, `advancements`) is saved on its own schedule, separate from the chunk schedule above, unless `coupled-save.enabled` is on (next point). After a hard crash a player file can be newer or older than the chunks around it, so an item that moved between a player and a block in the last minute or so can be lost or duplicated. Only `save-all flush` (every leg and host) and a clean `stop` order the two (chunks first, then players); its marker (`linear-checkpoint/save-all.done`) is the point a backup can trust. With `durable-player-data` on, each player file is whole after a crash (old or new, never missing), but that does not tie it to its chunks, and a save made on the tick thread is not fsynced: it becomes durable on the filesystem's own commit (ext4: 5 s), so a crash right after it can bring back the previous save, whole.
-- `linear.coupled-save.enabled` (default on) closes one direction of that gap. What it guarantees and what it does not:
-  - Guaranteed: a player file is never written before the chunks of its region are durable, so a place or deposit right before a crash becomes at worst a duplicate instead of a loss. A player who leaves a region after changing it (teleport, portal, respawn) triggers a capture of the region being left first. Chunks unloaded shortly before a capture are covered (details in `architecture.md`).
-  - Storage formats: Linear folders (the forced flush renames and directory-syncs each file) and ANVIL folders: the forced storage flush calls `RegionFile.flush`, which fsyncs every open `.mca` (`FileChannel.force`), and a region file closed earlier was forced by its `close` (`MixinDescriptorsTest` checks that on each dev bundle). ANVIL caveats: an in-place sector write can still tear on power loss (vanilla behaviour), and the rename of an oversized-chunk `.mcc` file is not directory-synced. The server logs the scope at enable: `Coupled save scope: ...`.
-  - Not covered: the other direction (an item mined, withdrawn or picked up can still be lost, because a chunk can become durable on its own while the player file waits up to `coupled-save.interval`); items that cross regions between two captures (in both or neither); a region that splits while its player walks away (window: chunk autosave interval plus the Linear age gate); player saves outside a capture (`saveData` from another thread, `Server#savePlayers`, any save during `save-off`), which are written at once as before.
-  - Withheld files: a chunk write that failed and is waiting for its retry holds back every staged player file, with no upper bound. A crash meanwhile rolls those players back to their last written file. At `stop` the player files wait for the last chunks too. If that fails for 10 s, they are written anyway, with an ERROR.
-  - Runbook: watch for `Coupled save: N player file(s) withheld` (WARN, ERROR after 60 s) and `coupled-withheld=N` in `/linear stats`; fix the disk or the broken region; then wait for the next barrier or run `stop`.
-  - The list of unfinished chunk writes is read from private fields of the server's chunk system. A server where that fails keeps coupled save off with an ERROR. On CanvasMC with the Horizon plugin, only a real server proves the hook for a player who leaves a region, because CanvasMC publishes no dev bundle (`MIXIN-CONTRACT.md`).
-  - Evidence: core unit tests (fake fences, 0 player writes before their barrier in 200 random trials) and leg tests. Live check: `scripts/coupled-order-check.py` (start the server with `-Dlinearmc.coupled-save.debug=true`); a run with a real player has not been done yet.
-    <!-- TODO(player-order-session.sh): replace the last sentence with the result. -->
-- The save-all marker is per region, not one global instant: regions save on their own threads in turn, so an item that crossed from one region to another while `save-all` ran can be in both or neither of the saved files.
-- On Paper, `save-all flush` runs on the main thread, so the server tick is frozen while it waits for chunk writes and staged player files, at most 20 s (below Paper's 60 s watchdog), then it reports failure. On Folia and CanvasMC it waits on a thread of its own, at most 60 s.
-- On Folia, `save-all` saves chunks and players only; level and global data keep Folia's own schedule (the stop). On CanvasMC it saves the global and world data first, as CanvasMC does.
-- `save-all`, the coupled save and the stop use the region classes of Folia and CanvasMC through reflection, on the forks as in the plugin. If a server version changes them, `save-all` fails with an error instead of saving on a wrong thread, and coupled save stays off.
-  <!-- TODO(E5, save-barrier-smoke.sh on every host): confirm on real servers. -->
-- During `save-off` the periodic player save pauses. On Paper one world with saving off is enough for that; on Folia and CanvasMC it is the world of the region. The two differ only when a plugin turns saving off for a single world (`World#setAutoSave(false)`).
-- The save-off lease (`save-off-max-duration`) turns saving back on even when a backup is still copying. Set it above the longest backup, or 0 if the backup tool always runs `save-on` itself.
-- The log-flush-batches setting is inert in this release and changes nothing.
-- Rollback rung B needs a stock server jar that you supply. The script starts with a placeholder path and stops with instructions until you point it at a real jar. Rung A needs no extra jar. The operator manual explains the rungs, and `concepts.md` defines the terms.
-- Every rollback rung needs a verified backup that contains a verification marker and at least one region folder; otherwise the script refuses to run.
-- `configuration.md` has the setting defaults and the exact warning lines, and the operator notes have the recovery steps.
+- Only a local disk was tested. Network file systems and shared disks were not.
+- Never run two servers on the same world folder.
+- `--forceUpgrade` and `--recreateRegionFiles` work only on the forks. Paper 26.x turns them off on every server that runs the Horizon plugin.
+- A new Minecraft version needs a new release of the forks.
 
-## Maintenance
+## What was not measured
 
-- The code has to be rebased on every new server release. `architecture.md` lists the places that tend to break.
-- A compression dictionary was scoped and then parked; this release has none.
+[Performance](performance.md#what-was-not-measured) lists it. The most important point: speed was measured on the storage code alone, without a server and without players.

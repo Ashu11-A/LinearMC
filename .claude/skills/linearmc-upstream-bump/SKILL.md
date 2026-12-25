@@ -1,45 +1,57 @@
 ---
 name: linearmc-upstream-bump
-description: Track and adopt upstream changes - new CanvasMC Jenkins builds, Folia/Paper commits, Horizon releases and dev bundles, new Minecraft versions. Use when asked to update a server base, check whether patches still apply, port to a new MC line, or assess upstream drift.
+description: Track and adopt upstream changes - new CanvasMC builds, Folia or Paper commits, Horizon releases and dev bundles, new Minecraft versions. Use when asked to update a server base, check whether patches still apply, port to a new MC line, or assess upstream drift.
 ---
 
 # Upstream bumps
 
-## Pins (single source of truth)
+## Pins
 
-| Upstream | File | Keys |
-| --- | --- | --- |
-| Folia | `versions/servers/26.3/upstream.properties` | `FOLIA_REPO/BRANCH/REF/BUILD`, `MC_VERSION` |
-| Canvas | `versions/servers/26.3/upstream.canvas.properties` | `CANVAS_REPO/BRANCH/REF/BUILD`, `MC_VERSION` |
-| Horizon (build) | `versions/plugins/horizon/upstream.horizon.properties` | `HORIZON_REF`, `HORIZON_DEV_BUNDLE`, `HORIZON_BUILD`, `HORIZON_MC_RANGE` |
-| Horizon (tests) | `versions/plugins/horizon/upstream.horizon-<mc>.properties` | one dev bundle per supported MC |
+| Upstream | File |
+| --- | --- |
+| Folia | `versions/servers/26.3/upstream.properties` |
+| CanvasMC | `versions/servers/26.3/upstream.canvas.properties` |
+| Horizon, for the jar | `versions/plugins/horizon/upstream.horizon.properties` |
+| Horizon, for the tests | `versions/plugins/horizon/upstream.horizon-*.properties`, one bundle each |
 
-`release/RELEASE.md` section 2 mirrors the pins. Keep it in sync.
+`*_REF` is a full 40-character commit and `*_BUILD` the build number of that commit.
+Change both together. The table in `release/RELEASE.md`, "Version pins", mirrors them.
 
-## Drift check (read-only)
+## Is there something new? (read-only)
 
 ```bash
-for p in Paper Folia Canvas Horizon; do git -C proof/refs/$p pull -q --depth 1; git -C proof/refs/$p log -1 --format="$p %h %cs %s"; done
-grep -h mcVersion proof/refs/*/gradle.properties
+for f in versions/servers/26.3/upstream*.properties versions/plugins/horizon/upstream.horizon.properties; do
+  (. "$f"; for p in FOLIA CANVAS HORIZON; do r=${p}_REPO b=${p}_BRANCH c=${p}_REF
+    [ -z "${!r}" ] || echo "$p pin ${!c:0:8} head $(git ls-remote "${!r}" "refs/heads/${!b}" | cut -c1-8)"; done)
+done
 ```
 
-Compare the result with the pins. Known pressure (re-check, dated 2026-11-10):
-- Folia fork tracks `ver/26.3.x` (replaced 26.1.x in v1.3.0; 26.1.x archived, Horizon covers 26.1 hosts).
-- Horizon `MinecraftVersion` throws on unknown MC ids (`proof/refs/Horizon/core/.../MinecraftVersion.java`), so a new MC needs a Horizon release first.
-- Canvas patches the same `ChunkMap`/`ServerChunkCache` as the overlay.
+## The same Minecraft version, a new build
 
-## Bump procedure
+1. Change the pin.
+2. Run `scripts/validate-all.sh`. It stages, compiles and tests every leg.
+3. If the patches apply unchanged, this is a release with `N + 1`. If a patch had to
+   change, raise `X.Y.Z` (`release/TAGS.md`).
 
-1. **Same MC, new upstream build** (for example Canvas #1010 → #10xx):
-   1. Update the REF/BUILD pin.
-   2. Run `scripts/validate-all.sh` (stages, compiles and tests both forks) or CI.
-   3. If the patches apply unchanged, ship a companion release `vX.Y.Z-release.N+1` (skill `linearmc-release`). Otherwise fix the hunks and bump `X.Y.Z`.
-2. **New MC line on Folia**: run `scripts/new-version.sh <line> <branch> <ref>`, never copy by hand. Then port the rejected hunks with the same patch numbers.
-3. **New MC for Horizon**:
-   1. Add `upstream.horizon-<mc>.properties`.
-   2. Run `./gradlew clean test -PdevBundle=<pin>`.
-   3. Re-verify `MIXIN-CONTRACT.md` with `javap` and update `HORIZON_MC_RANGE`.
-4. **After any bump**:
-   - Run `scripts/audit-mixin-sites.sh` on the new server jar.
-   - Run `scripts/parity-check.sh`.
-   - Run the live matrix (skill `linearmc-test`).
+For CanvasMC, `OVERLAY.md` has the steps when a patch fails.
+
+## A new Minecraft version
+
+- **Forks:** `CONTRIBUTING.md`, "Porting to a new MC version".
+- **Horizon:**
+  1. Check first that the pinned Horizon supports that version.
+  2. Add `upstream.horizon-<mc>.properties` and run the mixin and adapter tests with its
+     bundle.
+  3. Correct the hooks that moved, and add a column to the status table of
+     `MIXIN-CONTRACT.md`.
+  4. Change `HORIZON_MC_RANGE`, which is in the name of the jar.
+- The jar stays compiled against the oldest supported version. If that one changes,
+  change `oldest` in `adapter/build.gradle.kts`, the default of `devBundle` in the Horizon
+  `build.gradle.kts` and the unsuffixed pin.
+
+## After any bump
+
+- `scripts/audit-mixin-sites.sh <server.jar>` on the new server.
+- The real servers (skill `linearmc-test`). The unit tests do not prove what the adapter
+  finds at run time on CanvasMC with the plugin.
+- `docs/architecture.md`, "Server legs", names what tends to break.

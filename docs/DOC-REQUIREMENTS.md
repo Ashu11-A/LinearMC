@@ -1,46 +1,40 @@
 # Documentation requirements
 
-Every document listed in `docs/README.md` must meet these requirements.
+Every document listed in `docs/README.md` meets these requirements.
 
 ## 1. Functional requirements
 
-- **FR-1 Audience tiers.** Three readers must each find their path in under a minute:
-  server operators (install, run, monitor, roll back), curious non-experts
-  (what it is, why it exists, is it safe), and contributors (build, port, release).
-- **FR-2 Information hierarchy.** Overview → Core Concepts → Architecture →
-  Configuration → Operations → Reference → FAQ. No document assumes another
-  beyond the README and the Concepts page.
-- **FR-3 Plain language.** Active voice, short sentences, bullet points and
-  tables over paragraphs. No source-code snippets, class names, or config
-  dumps longer than a single short block. File paths and setting names are
-  fine; implementation internals are not.
-- **FR-4 Diagrams, not walls of text.** `architecture.md` explains structure
-  and data flow with Mermaid diagrams (component + lifecycle). Diagrams must
-  match the code, not an aspiration.
-- **FR-5 Honest numbers.** Performance claims state what was measured, on
-  what, and what was NOT measured. Stale benchmark tables are banned; only
-  conclusions that still hold may be repeated.
-- **FR-6 Operator precision.** Every setting documents: where it is set,
-  its default, and what happens on a bad value. Every warning log line in
-  the docs must exist in the code, quoted exactly.
-- **FR-7 Safety first.** Crash-safety limits, the level-12+ hazard, backup
-  requirements, and the rollback path appear wherever an operator could go
-  wrong, not just in one page.
-- **FR-8 No duplication.** Each fact lives in exactly one document; others link.
-  The configuration reference is the single source for defaults.
+- **FR-1 Readers.** Operators (install, run, monitor, go back), curious
+  non-experts (what it is, is it safe) and contributors (build, port, release)
+  each find their page in under a minute.
+- **FR-2 Order.** Overview, concepts, architecture, configuration, operation,
+  reference, FAQ. A page assumes only the README and the concepts page.
+- **FR-3 Plain language.** English, active voice, short sentences, the conclusion
+  first. Operator pages name files, settings and log lines, not classes. Only
+  contributor pages name code.
+- **FR-4 Diagrams.** `architecture.md` shows structure and data flow with Mermaid
+  diagrams that match the code.
+- **FR-5 Honest numbers.** A performance claim says what was measured, on what,
+  and what was not measured. A number that no longer holds is removed.
+- **FR-6 Settings and log lines.** Every setting has its place, its default and
+  what a bad value does. A quoted log line exists in the code, word for word.
+- **FR-7 Safety first.** The limits of crash safety, the danger of level 12 and
+  above, the backup and the way back appear wherever an operator could go wrong.
+- **FR-8 One home per fact.** Other pages link to it. `configuration.md` is the
+  home of the defaults.
 
 ## 2. Non-functional requirements
 
-- **NFR-1 Verified.** Every factual claim traces to the current code or to a
-  checked-in config/workflow file. Unverifiable claims are removed, not hedged.
-- **NFR-2 Link integrity.** Every internal link resolves; every referenced file
-  path exists at the stated location. Zero broken links.
-- **NFR-3 Freshness.** No document describes pre-`linear-core` layouts,
-  pre-async flush behavior, or old defaults. Version support statements
-  (Folia/Canvas/Horizon, MC lines) match the tree as of the rewrite commit.
-- **NFR-4 Lint-clean.** Markdownlint-clean, Mermaid syntax valid, consistent
-  heading depth (H1 title, H2 sections, H3 max), tables used for reference data.
-- **NFR-5 Review-gated.** Operator-facing documents pass a verification table
-  (setting → code location → documented value) reviewed before replacing
-  the old text.
-- **NFR-6 Scoped diff.** The rewrite commit touches only `*.md` files.
+- **NFR-1 Verified.** Every claim traces to the current code or to a checked-in
+  config or workflow file. A claim that cannot be verified is removed.
+- **NFR-2 Links.** Every link and anchor resolves, and every named path exists.
+- **NFR-3 Freshness.** Pages describe `core/`, `adapter/` and the three legs as
+  they are now. Only the changelog, the release notes and the upgrade guide
+  describe older versions.
+- **NFR-4 Pending results.** An HTML comment with `TODO(<test>)` marks a result
+  that does not exist yet. Only that result removes it.
+- **NFR-5 Clean Markdown.** One H1, then H2 and H3. Valid Mermaid. Tables for
+  reference data.
+- **NFR-6 Review.** Before an operator page is replaced, someone checks each
+  setting: name, place in the code, documented value.
+- **NFR-7 Scope.** A documentation rewrite changes only `*.md` files.

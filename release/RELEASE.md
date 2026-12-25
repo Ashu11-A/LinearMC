@@ -1,37 +1,27 @@
 # Release package
 
-Linear is the default, and each world can opt out to Anvil. New worlds write
-`.linear` unless an operator pins a world back with
-`region-format.format: ANVIL` in that world's `paper-world.yml`. The `.mca`
-files of a Linear world are converted at startup. Every older Linear layout is
-read; [../docs/upgrade-kotlin.md](../docs/upgrade-kotlin.md) covers the update
-from 1.x.
-
-The server jar is not copied into this directory. This file gives its path and
-sha256; verify the checksum before you deploy it.
+New worlds are Linear by default, and a world can stay on Anvil. The `.mca` files
+of a Linear world are converted when the server starts, so make a backup first.
+Older Linear layouts are read as they are.
+[../docs/upgrade-kotlin.md](../docs/upgrade-kotlin.md) covers the update from 1.x.
 
 ## 1. Contents
 
 | Path | What |
 | --- | --- |
-| `RELEASE.md` | This file: pins, install, checks |
-| `OPERATOR-NOTES.md` | Rollout, opt-out, monitoring, rollback |
-| `region-format.yml` | Settings to paste: `global`, `world-defaults` (`LINEAR`, level `6`) and `per-world-example` (`ANVIL`) |
+| `RELEASE.md` | Pins, install steps, builds |
+| [OPERATOR-NOTES.md](OPERATOR-NOTES.md) | Rollout, opt-out, monitoring, rollback |
+| [region-format.yml](region-format.yml) | Settings of the Folia fork to paste: `global`, `world-defaults` and `per-world-example` |
+| [TAGS.md](TAGS.md) | Names of tags and jars |
 
-Referenced but not included:
-
-| Artifact | Where |
-| --- | --- |
-| Paperclip jar | Built locally, or `linearmc-<server>-<mcversion>-<project>+build.<N>.jar` from the GitHub release for a project `v*` tag (the Horizon plugin is `linearmc-horizon-26.1-26.3-<project>+build.<N>.jar`, one jar for Paper/Folia/CanvasMC 26.1-26.3) |
+The jars are on the GitHub release, not in this folder.
 
 ## 2. Version pins
 
-Single source of truth: `versions/servers/<line>/upstream.properties` for
-Folia and `upstream.canvas.properties` for Canvas. Both carry a `<PREFIX>_BUILD`
-used by the release notes and asset suffix. The Horizon pin lives at
-`versions/plugins/horizon/upstream.horizon.properties` and carries
-`HORIZON_BUILD` (the Horizon Jenkins build of `HORIZON_REF`, not the Paper
-dev-bundle build) plus `HORIZON_MC_RANGE`.
+The pin files are the source of truth, and this table mirrors them:
+`versions/servers/<line>/upstream.properties` (Folia),
+`versions/servers/<line>/upstream.canvas.properties` (CanvasMC) and
+`versions/plugins/horizon/upstream.horizon.properties` (Horizon).
 
 Supported matrix (v2.0.0-release.1):
 
@@ -39,108 +29,77 @@ Supported matrix (v2.0.0-release.1):
 | --- | --- | --- |
 | Folia 26.3 | `ver/26.3.x` at `4e39ccda910bb159c647468e9c05276eb69f9c0e` | #30 |
 | CanvasMC 26.3 | `main` at `7b8da22c18ff9855568fea2acfb13cd5a864b7e1` | #1060 |
-| Horizon 1.0.0 | `31d1a1b7` (Horizon stable #90); Paper `26.1.2.build.74-stable` | #90 |
+| Horizon 1.0.0, for 26.1 to 26.3 | `main` at `31d1a1b70c8e0b5f5a62ded774bb9f1f8bf3e7bc`; compiled against Paper `26.1.2.build.74-stable` | #90 |
 
-Folia 26.1.x and CanvasMC 26.1.2/26.2 are archived under `versions/servers/removed/` (Folia 26.1.2 hosts are served by
-the Horizon plugin) and
-are not part of the active matrix.
+`HORIZON_BUILD` is the build of Horizon, not of the Paper bundle. Folia 26.1.x
+and CanvasMC 26.1.2 and 26.2 are archived in `versions/servers/removed/`. Hosts
+on those versions use the Horizon plugin.
 
-| Component | Pin |
+| Component | Version |
 | --- | --- |
-| Java, build and runtime | `25` (verified on Temurin 25+36 LTS) |
+| Java, to build and to run | 25 |
+| Kotlin library, inside our jar under another package name | `2.5.0` |
 | zstd-jni | `1.5.6-8` |
 | LZ4 (`at.yawk.lz4:lz4-java`) | `1.10.1` in the Horizon plugin; the forks use the one of Minecraft |
-| Kotlin library, inside our jar under another package name | `2.5.0` |
-| OpenHFT zero-allocation-hashing | `2026.0` (XXH64) |
-| Config defaults | `format: LINEAR`, `compression-level: 6`, `crash-on-broken-symlink: true`, `flush-frequency: 10`, `flush-max-threads: 1` |
+| OpenHFT zero-allocation-hashing (XXH64) | `2026.0` |
 
-The release page shows the sha256 of each asset. A local build is a different
-file with a different sha. Always check the sha of the jar you deploy.
+The release page shows the sha256 of each asset. A local build is another file
+with another checksum. Check the one of the jar you deploy.
+
 <!-- TODO(release build in CI): the sha256 of the three v2.0.0-release.1 jars. -->
 
 ## 3. Install on a clean node
 
+These steps are for the Folia fork.
+[../docs/configuration.md](../docs/configuration.md) has the files of the other
+legs.
+
 ```bash
-# 0. Prereqs: Java 25 and roughly 2.5x the world size free.
+# 0. Java 25, and free space of about 2.5 times the size of the worlds.
 java -version
 
-# 1. Stage the server directory.
-export SRV=/opt/folia-linear/node1
+# 1. Put the jar in a new folder and check it.
+export SRV=<server folder>
 mkdir -p "$SRV"
 cp <paperclip jar> "$SRV/"
 (cd "$SRV" && sha256sum -c - <<<"<expected sha>  <jar name>")   # must print OK
 
-# 2. First boot to generate stock configs, without your worlds, then stop.
-#    cd "$SRV" && java -jar <jar> --nogui
-#    Accept the EULA, stop the server.
+# 2. Start once WITHOUT your worlds, to create the config files.
+#    Accept the EULA, start again, then stop with "stop".
+(cd "$SRV" && java -jar <jar name> --nogui)
 
-# 3. Lay the region-format defaults over the generated configs.
-#    paper-world-defaults.yml  <- what is under world-defaults in region-format.yml
-#    paper-global.yml          <- what is under global in region-format.yml
-#    Per-world paper-world.yml: leave the block out to inherit LINEAR; paste the
-#    per-world-example block only to pin a world back to ANVIL.
-#    Validate: python3 -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" <file>
+# 3. Copy the settings from region-format.yml:
+#    global            -> config/paper-global.yml
+#    world-defaults    -> config/paper-world-defaults.yml
+#    per-world-example -> paper-world.yml of a world that must stay on Anvil
 
-# 4. With the server stopped, back up everything before your worlds load on it:
+# 4. With the server stopped, back up everything BEFORE your worlds load on it.
 cp -a <server folder> <backup folder>
 diff -r <server folder> <backup folder> && date -u +%FT%TZ > <backup folder>/BACKUP_VERIFIED
-#    Never revert without a snapshot like this.
+#    Never go back without a verified copy like this one.
 
-# 5. Boot and confirm that no [region-format] line says "Falling back".
-#    OPERATOR-NOTES.md has the order for switching world by world.
+# 5. Start. No [region-format] line in the log may say "Falling back".
 ```
+
+[OPERATOR-NOTES.md](OPERATOR-NOTES.md) says how to switch world by world.
 
 ## 4. Knob defaults
 
-| Key | Default | Notes |
-| --- | --- | --- |
-| `region-format.format` | `LINEAR` | An unknown value logs a warning and falls back to `ANVIL` |
-| `region-format.linear.compression-level` | `6` | Outside 1-22 logs a warning and falls back to `6` |
-| `region-format.linear.crash-on-broken-symlink` | `true` | A broken `.linear` symlink halts the server by design |
-| `region-format.linear.flush-frequency` | `10` | Seconds. Below 1 logs a warning and falls back to `10` |
-| `region-format.linear.flush-max-threads` | `1` | Threads that save region files |
-| `region-format.linear.save-off-max-duration` | `120` | Seconds until saving turns on again; `0` = no limit |
-| `region-format.linear.durable-player-data` | `true` | Player files are replaced with one rename |
-| `region-format.linear.coupled-save.enabled` | `true` | Player files wait for the chunks around the player |
-| `region-format.linear.coupled-save.interval` | `20` | Seconds between two saves of a region |
+[../docs/configuration.md](../docs/configuration.md) is the home of every
+setting, its default and its name on each leg. `region-format.yml` has the
+defaults of the Folia fork, ready to paste. The `config-check` job of `test.yml`
+checks its format (`LINEAR`, and `ANVIL` in the example) and its level (6).
 
-These are the names on the Folia fork.
-[../docs/configuration.md](../docs/configuration.md) has the names of the other
-legs and the settings that do nothing now.
+## 5. Per-version builds
 
-## 5. Checks of this package
-
-`region-format.yml` parses with `yaml.safe_load`, and the `config-check` job in
-`.github/workflows/test.yml` checks its defaults. This runbook did not boot a
-server.
-
-## 6. Per-version builds
-
-The supplement is version-scoped: each supported server line lives under
-`versions/servers/<line>/` with its own pin, patches and tests. Folia 26.3
-is built locally with `scripts/build.sh`; CanvasMC 26.3 and Horizon need the
-post-apply overlay / standalone Gradle staging, so their paperclip jars are
-owned by `.github/workflows/build.yml` (or a manual dispatch of it).
+`.github/workflows/build.yml` builds every leg and attaches one jar for each to
+the GitHub release. [TAGS.md](TAGS.md) has their names. A tag always builds every
+leg. To build only some of them again, start the workflow by hand on the tag:
 
 ```bash
-scripts/build.sh --mc 26.3     # Folia 26.3
-scripts/build.sh               # every Folia line (Canvas-only lines skip)
+gh workflow run build.yml --repo Ashu11-A/LinearMC --ref v2.0.0-release.1 -f versions=26.3
+gh workflow run build.yml --repo Ashu11-A/LinearMC --ref v2.0.0-release.1 -f versions=horizon
 ```
 
-Each supported leg produces its own jar. New release tags use
-`vX.Y.Z-release.N`; `v1.1.4-release.1` is the first. One release attaches one
-jar per matrix leg: fork legs are named
-`linearmc-<server>-<mcversion>-<project>+build.<N>.jar` (so a
-`v2.0.0-release.1` release containing Folia 26.3 at build #30 ships
-`linearmc-folia-26.3-2.0.0+build.30.jar`), the Horizon plugin is
-`linearmc-horizon-26.1-26.3-<project>+build.<N>.jar` (one generic jar for
-Paper/Folia/CanvasMC 26.1-26.3). Deploy the jar matching your server line.
-
-To release only some folders (a fix that applies to one line), dispatch the
-workflow manually on the tag with the `versions` input:
-
-```bash
-gh workflow run build.yml --ref v2.0.0-release.1 -f versions=26.3
-```
-
-Pushed tags always release every version.
+`26.3` is both forks. The plugin needs its own word, `horizon`.
+[../CONTRIBUTING.md](../CONTRIBUTING.md#build-from-source) has the local build.

@@ -1,85 +1,161 @@
-# LinearMC operator manual
+# Operator manual
 
-This manual is for whoever is on call during a rollout. Keep a verified backup before you change any world. Every world runs on Linear unless you pin it back to Anvil. At startup, the `.mca` files of a Linear world are converted to `.linear`; the server stops if one cannot be converted. If you are updating from an older LinearMC, read `docs/upgrade-kotlin.md` first.
+Step by step: install, move worlds, back up, go back, and repair. If you already use LinearMC, read [Upgrading to 2.0.0](../docs/upgrade-kotlin.md) first.
+
+In these steps, `world` is the main world folder and `<dimension>` is the folder of one world, for example `world/dimensions/minecraft/the_nether`. The commands are written for the console.
+
+## Before you change anything
+
+1. Stop the server with `stop` and wait until the process has ended.
+2. Check the free disk space. You need about two and a half times the size of the worlds.
+3. Look for broken links. This must print nothing:
+
+   ```bash
+   find world -xtype l
+   ```
+
+4. Look for empty region files. This must print nothing. Restore the ones it finds from a backup:
+
+   ```bash
+   find world -name 'r.*' -size 0
+   ```
+
+5. Copy the whole server folder, and not only the world, because the players have to match the chunks:
+
+   ```bash
+   cp -a /srv/minecraft /backup/minecraft
+   diff -r /srv/minecraft /backup/minecraft && date -u +%FT%TZ > /backup/minecraft/BACKUP_VERIFIED
+   ```
+
+   If `diff` prints something, the copy is not good. The file `BACKUP_VERIFIED` is only for you: it shows that this copy was compared.
+
+Keep the backup until the worlds have run for some days.
 
 ## Installing
 
-Install on a clean machine before any rollout. You need Java 25; check it with `java -version`.
+1. Do the steps above.
+2. Install Java 25 and check it with `java -version`.
+3. Put the jar in place, as in the [quick start](../README.md#quick-start).
+4. Decide:
+   - **Convert every world now:** start the server as usual. Each world is converted before it loads.
+   - **Convert one world at a time:** go on with the next section.
+5. Read the log. No line may say `Falling back` or `PROTECTION HALT`.
 
-Keep about 2.5 times the world size free on disk. A full rollback needs about twice the size of the live worlds as working room, so if disk is short, stop here.
+## Moving worlds one at a time
 
-Stage the server directory, copy in the paperclip jar, and check its sha256 against the published value. Don't continue until the check prints OK.
+This is the safer way for a big server. Begin with a world that matters little, and leave the busiest one for last.
 
-Boot once without your worlds to generate the stock configs, accept the EULA, and stop the server. With your worlds in place, this boot would already convert them. Don't configure anything before this first boot.
+1. Start the server once with this flag. It creates the config files and converts nothing:
 
-Apply the shipped `region-format.yml` on top of the generated configs: what is under `world-defaults` goes into `paper-world-defaults.yml` and what is under `global` into `paper-global.yml`. Paste what is under `per-world-example` only into the `paper-world.yml` of worlds that should stay on Anvil. On CanvasMC and Horizon the files are others; `docs/configuration.md` lists them. Check that each edited file still parses as YAML.
+   ```bash
+   java -Dlinearmc.format=ANVIL -jar <server-jar> --nogui
+   ```
 
-Boot again. A healthy boot logs no `[region-format]` line that says `Falling back`; if you see one, fix the config before rolling out. Two other lines are harmless: one names settings that do nothing now, the other says that a `-Dlinearmc.*` flag overrides a file. The shipped defaults are the Linear format, compression level 6, the broken-symlink guard on, and a 10-second flush interval.
+2. Stop it. Set `format: ANVIL` in the file for all worlds. [Configuration](../docs/configuration.md#where-each-setting-lives) has the file of your server.
+3. From now on, start without the flag, because it would win over the files.
+4. Set `format: LINEAR` for one world, in the file or section for that world only.
+5. Restart. The log says `[Linear] Startup conversion done` for each folder of that world with `.mca` files.
+6. [Check that it works](#check-that-it-works).
+7. Let the server run, restart it once more, and check again.
+8. Go on with the next world at step 4.
 
-## Rolling out world by world
+Worlds in different formats run well on one server, so there is no hurry.
 
-Convert one world at a time, lowest risk first. Pin all the others to Anvil before the first boot with your worlds, because a Linear world is converted at that boot. Never start with the spawn world, and never switch every world at once. Running worlds in different formats on one server is fully supported.
+## Keeping a world on .mca
 
-Stop the server first, then copy the whole server folder to a backup location. The world folder alone is not enough when player files are elsewhere, and players have to match the chunks around them. In the steps below, `/backup/<world>/` is that copy of the world.
+Set `format: ANVIL` for that world **before** the first start with LinearMC, or the start converts it. If it is converted already, set the format, restart, and run `linear convert <world> --to-mca --execute`.
 
-Record the snapshot with `date -u +%FT%TZ > /backup/<world>/BACKUP_VERIFIED`. Never start a revert unless the backup has this marker file and a region folder tree.
+## Check that it works
 
-Check health before switching. There must be no zero-byte `r.*.mca` files, and `find <world>/region <world>/poi <world>/entities -xtype l` must print nothing. Fix any broken symlink from backup before you go on, because the guard stops the server on purpose when it finds one.
+1. Run `linear stats`. The `f` value of each line must be `f0`. [Observability](../docs/observability.md#the-stats-panel) explains the rest.
+2. Look for the files. The number grows as players explore:
 
-Record a baseline with `du -sb region poi entities` and the counts of `*.mca` and `*.linear` files, so you can compare after the switch.
+   ```bash
+   find world -name '*.linear' | wc -l
+   ```
 
-Switch one world, restart and watch the log. Let it run through at least one full save cycle and one more restart: Linear files update on the save schedule, and the restart proves they reopen. Then move to the next world, and leave the busiest worlds for last.
+3. To check one file without trusting its name, look at its first 9 bytes:
 
-## Layouts
+   ```bash
+   head -c 9 <file>.linear | od -A n -t x1
+   ```
 
-There is nothing to choose. New Linear files are always written as V3, and every older layout is read. An older file is rewritten the first time one of its chunks changes, so one folder can hold several layouts for a long time. `docs/upgrade-kotlin.md` has the details. Never separate a `.b_linear` file from its `.b_linear.swp`.
+   A V3 file starts with `c3 ff 13 18 3c ca 9d 9a 04`. Older layouts have another last byte.
+4. Stop the server. The log must say `LinearMC: final stop drain complete`.
 
-## Monitoring
+The times of the files change when a region is saved, and not with every change in the game.
 
-After each save cycle and restart, check that new `r.X.Z.linear` files appear and grow. Use `ls <world>/region/*.linear | wc -l`, and `du -sb` before and after a save. Stock software never creates that extension, so growth shows that Linear writes are landing.
+## Backups of a running server
 
-For a deeper check, confirm the on-disk marker; day to day, seeing `.linear` files grow with `ls` is enough. `head -c 8 <file>.linear | od -A x -t x1z` must start with `c3 ff 13 18 3c ca 9d 9a`, and the same eight bytes repeat at the end of the file. This confirms the format without relying on the logs.
+A copy of a stopped server is the safest one. For a server that has to run:
 
-Check timing with `ls -l --time-style=full-iso` across a save cycle. Linear file times should advance on the save schedule, not on every edit. That is by design: changes collect in memory first (see Crash-safety window).
+1. Set [`save-off-max-duration`](../docs/configuration.md#settings) above the time of your longest backup. Otherwise saving turns on again during the copy.
+2. Read the `id` in `world/linear-checkpoint/save-all.done`. The file does not exist before the first `save-all flush`.
+3. Run `save-off`, and then `save-all flush`.
+4. Wait until the file has a new `id`. Go on only if `failed` is 0:
 
-Run `/linearstats` with no arguments. It needs the `linear.command.linearstats` permission, which operators have by default; without it you get a denial message and no rows. On an Anvil-only world, `linearstats: no Linear folders tracked (no linear I/O yet).` is normal.
+   ```bash
+   grep -q '"failed":0}' world/linear-checkpoint/save-all.done && echo ok
+   ```
 
-The config warnings below mean the world booted, but not the way you intended. Fix the value in the YAML:
+5. Copy the server folder.
+6. Run `save-on`, also when a step before failed.
 
-- `[region-format] Unknown region format, expected ANVIL, LINEAR or B_LINEAR. Falling back to ANVIL.` The format value is misspelled or in the wrong case (for example lowercase `linear`), and the world is running Anvil.
-- `[region-format] B_LINEAR files are only read now. New files are LINEAR: use that name to remove this warning.` The world is running Linear.
-- `[region-format] linear.compression-level must be 1-22, got <v>. Falling back to 6.` The level is out of range, and the server runs at 6.
-- `[region-format] linear.flush-frequency must be >= 1, got <v>. Falling back to 10.` The interval is below 1, and the server runs at 10.
+Copy a `.b_linear` file always together with its `.b_linear.swp`. [Commands](../docs/commands.md#save-commands) describes the file and the time limits.
 
-## When something looks wrong
+## Going back to the stock server
 
-| What you see | What it means and what to do |
-| --- | --- |
-| `Linear region file <path> is a broken symbolic link, crashing to prevent data loss` | The symlink guard stopped the server so it would not regenerate chunks. Restore or fix the symlink from backup. The guard is on by default; turn it off only briefly for forensics, then fix the link. |
-| `Failed to flush linear region file for folder <dir>, will retry on next save` | A delayed write failed and stays queued for the next save. Check disk space, inodes and permissions on that folder. If it repeats on every save, stop and switch the world back to Anvil. |
-| `Can't recalculate regionfile header for regionfile <file>` | A line of the server: the chunk stored at one place of that file belongs to another place. The line before it has both positions. Restore that region file from a backup. |
-| `Chunk at (<x>,<z>) in regionfile '<name>' exceeds max size of <n>MiB, it has been deleted from disk` | An oversized chunk was deleted, as the stock server does. An occasional hit on a corrupt or oversized chunk is expected; frequent hits point to the world generator or a plugin. |
-| `/linear convert` reports a region as FAILED | That region was not converted and its files are untouched. The report says why. `docs/commands.md` lists the cases with two files for one region. |
-| `[Linear] Startup conversion PROTECTION HALT: ...` | An `.mca` file of a Linear world could not be converted, so the server stopped before loading the worlds. The report in the log names the file. Restore it from a backup, or set the world to `ANVIL`. |
+A stock server cannot read `.linear` files. Convert everything while LinearMC still runs.
 
-## Opting a world out
+1. Make a [backup](#before-you-change-anything).
+2. Set `format: ANVIL` for every world, and remove `-Dlinearmc.format` if you use it. Start the server. Without this step, the next start converts the `.mca` files to `.linear` again.
+3. For each world, also those of plugins, run:
 
-To keep a world on Anvil, set `region-format.format: ANVIL` in that world's own `paper-world.yml` and nowhere else. The per-world Anvil override block in the shipped `region-format.yml` is the template.
+   ```text
+   linear convert <world> --to-mca --execute
+   ```
 
-Use the same safe order as a rollout: a quiesced backup with the BACKUP_VERIFIED marker, the symlink and zero-byte checks, baseline sizes, then one world at a time with one save cycle and a restart each. If more worlds need pinning, repeat for each, busiest last.
+4. Wait until `linear queue list` shows each job as `Finished`. If one is `Stopped`, `linear queue status <id>` and the log say why.
+5. Check each world. The answer must say `0 candidate file(s)`:
 
-## Rolling back
+   ```text
+   linear convert <world> --to-mca
+   ```
 
-Every path below needs a verified backup first: a snapshot that contains `BACKUP_VERIFIED` and a region folder tree. Also check the jar sha and the free disk space before you change anything. You restart the server yourself when you are ready.
+   If files are left, the server was using them. Restart it and go back to step 3 before players join.
+6. Stop the server. This must print nothing:
 
-The fast path keeps the Linear jar and switches back to Anvil: set `region-format.format: ANVIL` in the world's config (and drop `-Dlinearmc.format`, which wins over it). Restart and confirm there is no `Falling back` line. New regions are written as `r.X.Z.mca`. Existing Linear files stay Linear, for new chunks too.
+   ```bash
+   find world -name '*.linear' -o -name '*.b_linear' -o -name '*.b_linear.swp'
+   ```
 
-The full path returns to stock. Convert the files back with `/linear convert <world> --to-mca --execute`, check that the report shows nothing as SKIPPED or FAILED, and only then swap in the stock server jar. A region in use is SKIPPED: restart and run the conversion again. The conversion deletes each Linear file after its copy was checked, so a `.linear` or `.b_linear` file that is left still holds chunks that exist nowhere else. Do not delete it.
+   Never delete a file that it prints: its chunks exist nowhere else.
+7. Put the stock server jar back, or remove the plugin, and start.
 
-To apply Linear to specific worlds again later, set their format back to Linear, restart, and confirm that Linear files grow as described under Monitoring.
+To stop using Linear files but keep LinearMC, do steps 1 to 5.
 
-## Crash-safety window
+To return to an older LinearMC, see [Upgrading to 2.0.0](../docs/upgrade-kotlin.md#how-to-go-back).
 
-An edit waits twice: first for the server to save the chunk (its own autosave, or the coupled save of LinearMC), then in memory until it is older than the flush interval (10 seconds by default, checked every second). A crash loses what is still waiting. `docs/limitations.md` has the exact times.
+## When something goes wrong
 
-A clean stop loses nothing. Shutdown waits for queued writes to finish instead of interrupting them. Always stop the server cleanly instead of killing it, and keep the verified backup until the next world has run through a save cycle and a restart.
+Find the line of the log in [Observability](../docs/observability.md#log-lines) first.
+
+### The server stops at the start
+
+- **`PROTECTION HALT`:** a file could not be converted. The log names it and the reason, and the file is still there. Free the disk or repair the permissions if that is the reason, and start again. If the file is damaged, restore it, or set that world to `ANVIL` to start without converting it.
+- **`is a broken symbolic link`:** mount the disk or repair the link. Do not turn the check off to start a normal game: the server would generate the region again.
+
+### A region is damaged
+
+1. Stop the server.
+2. Find the file. The region of a block is x / 512 and z / 512, rounded down. The block -100, 700 is in `r.-1.1`.
+3. Move **every** file of that region out of the folder: `r.<x>.<z>.mca`, `.linear`, `.b_linear` and `.b_linear.swp`. If two are there, the server may use the wrong one.
+4. Copy the file of the region from the backup. An `.mca` file from before the conversion is fine: the next start converts it.
+5. Do the same in `entities` and `poi` if they are damaged too.
+6. Start the server.
+
+A copy of the damaged file is in `linear-conflicts`, beside the storage folder.
+
+### Saves fail
+
+If `f` in `linear stats` grows, the changes are only in memory. Free disk space or repair the permissions **before** you stop the server. LinearMC tries again by itself.

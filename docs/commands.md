@@ -1,116 +1,149 @@
 # Commands
 
-This page lists every command Linear adds, what it does and who may run it.
-`observability.md` explains each field of the two stats commands.
+The commands are the same on the forks and with the Horizon plugin. In the console, leave out the `/`.
 
 ## Permissions
 
-Operators have all of these by default. Everyone else needs the exact node.
-`linear.command.linear` is the fallback for the whole family and also grants
-convert, queue and stats. The core applies one rule on every leg: `/linear` itself needs any one of the
-four nodes, so someone who holds only `linear.command.convert` or
-`linear.command.queue` can still reach that subcommand.
+Operators have all of them. Give other players the exact node.
 
-| Node | Grants |
+| Node | Allows |
 | --- | --- |
-| `linear.command.linearstats` | `/linearstats` and `/linear stats`; nothing else grants `/linearstats` |
-| `linear.command.linear` | The whole `/linear` family plus `/linear stats` |
+| `linear.command.linear` | Everything under `/linear`, but not `/linearstats` |
+| `linear.command.linearstats` | `/linearstats` and `/linear stats` |
 | `linear.command.convert` | `/linear convert` |
-| `linear.command.queue` | `/linear queue ...` |
+| `linear.command.queue` | `/linear queue` |
 
-## Vanilla save commands
-
-LinearMC changes three vanilla commands on the Folia and CanvasMC forks and
-on Horizon on every host (Paper, Folia, CanvasMC); the grammar and the
-permission (operator level 4) stay vanilla.
-
-- `save-all flush` is a durability barrier: success is reported only after
-  every region was saved, the chunk writes it queued have landed, and every
-  Linear file is renamed and directory synced, and it writes
-  `<world>/linear-checkpoint/save-all.done`
-  (`{"id","startMs","endMs","regions","failed"}`; the id is an
-  auto-increment). `failed` above 0 makes the command report failure. Plain
-  `save-all` behaves as before and writes no marker. The Folia fork
-  registers `save-all` again (Folia upstream left it out).
-
-  | Leg / host | Barrier | Marker | Players after their chunks |
-  | --- | --- | --- | --- |
-  | Folia fork, CanvasMC fork | yes | yes | yes |
-  | Horizon on Paper | yes (tick frozen while it waits, at most 20 s) | yes | yes |
-  | Horizon on CanvasMC | yes (region-scheduled, as the CanvasMC fork) | yes | yes |
-  | Horizon on Folia | yes (Horizon registers `save-all`, as the Folia fork) | yes | yes |
-
-  A backup script can check the marker on every leg and host; see
-  `configuration.md`.
-- `save-off` also pauses the periodic player autosave, and expires after
-  `linear.save-off-max-duration` seconds (default 120, 0 never) with a WARN
-  and an operator broadcast.
-- `save-on` behaves as before and cancels the pending expiry.
+Any of the four nodes also allows `/linear help`.
 
 ## Stats
 
-- `/linearstats [filter]` shows every tracked folder, or only paths that contain the filter word.
-- `/linear stats [world]` shows the same panel, optionally for one world.
+```text
+/linear stats [filter]
+/linearstats [filter]
+```
 
-Both are read-only. `observability.md` covers every field and the health thresholds.
+Both show the same panel and change nothing. The filter is a part of the folder path, with upper and lower case as in the path. For the Nether use `the_nether`, and not `world_nether`: the folder is `world/dimensions/minecraft/the_nether`.
+
+[Observability](observability.md) explains the panel.
 
 ## Convert
 
-`/linear convert <world> [--to-linear|--to-mca] [--level 1..22] [--threads N] [--execute|--dry-run]`
+```text
+/linear convert <world> [--to-linear | --to-mca] [options]
+/linear convert <world> --from <kind> --to <mca | linear> [options]
+```
 
-`/linear convert <world> --from mca|v1|v2|v3|blinear|pumpkin|linear|auto --to mca|linear [--level 1..22] [--threads N] [--execute|--dry-run]`
+**Without `--execute`, the command only lists what it would take.** The list has the number of files in each folder and up to 20 names. It is made without reading the chunks, so a real run can still leave out some of these files.
 
-This starts a conversion job for one world. **Dry-run is the default**: without `--execute` the job only lists what it would take, up to 20 file names and a count per folder. Pass `--execute` to convert for real.
+`<world>` is the name that Bukkit uses, such as `world`, `world_nether` or `world_the_end`. The tab key completes it.
 
 | Option | Meaning |
 | --- | --- |
-| `--to-linear` (default) | Everything except Pumpkin files becomes `.linear` V3 |
-| `--to-mca` | Every kind of Linear file, Pumpkin included, becomes `.mca` |
-| `--from` | Takes only that kind. `linear` is any `.linear` layout, Pumpkin included; `auto` is everything except Pumpkin. Needs `--to` |
-| `--to mca`, `--to linear` | The target. `linear` always means V3 |
-| `--level` | zstd level for this job. Without it, the level of the world (see `configuration.md`) |
-| `--threads` | Files converted at the same time: 1 by default, at most 4. A higher number is accepted and works as 4 |
+| `--to-linear` | Converts to `.linear`. This is the default. Leaves out Pumpkin files |
+| `--to-mca` | Converts every Linear file to `.mca`, Pumpkin files too |
+| `--from <kind>` | Takes only one kind of file: `mca`, `v1`, `v2`, `v3`, `blinear`, `pumpkin`, `linear` (any `.linear` file) or `auto` (everything but Pumpkin). Needs `--to` |
+| `--to <format>` | `mca` or `linear`. Without `--from`, it works like `--from auto` |
+| `--level <1..22>` | zstd level for this job. Without it, the level of the world. The flag `-Dlinearmc.compression-level` wins over both |
+| `--threads <n>` | Files converted at the same time. The default is 1, and more than 4 works as 4 |
+| `--execute` | Converts |
+| `--dry-run` | Only lists. This is the default |
 
-`--to v1`, `--to v2`, `--to v3`, `--to blinear`, `--to pumpkin`, `--to-blinear` and `--grid` are refused, because nothing writes those layouts any more. The answer names `--to linear` instead.
+A `.linear` file that already has the V3 layout is left as it is.
 
-A `.linear` file that is already V3 is left as it is, also when it has another grid. Startup conversion never rewrites Pumpkin files. Before a Pumpkin file is replaced, it is copied to `linear-legacy/` beside the storage folder.
+Before you convert, make a backup. Convert when few players are online: a region that is in use is left for later.
 
-Converting rewrites live world data, so treat it like a rollout. Take a quiesced backup with the verification marker first (see the operator manual), convert one world at a time, then run a save cycle and restart to confirm.
+### What happens to each file
 
-What happens to each region:
+1. The new file is written in a folder beside the old one: `new_region`, `new_entities` or `new_poi`.
+2. It is read back. Every chunk and its time must be the same as in the old file.
+3. It is moved into place, and then the old file is deleted.
 
-1. The new file is written in a separate folder (`new_region`, `new_entities` or `new_poi`, beside the storage folder), then read back. Every chunk and its time must be equal to the source.
-2. The new file is renamed into place and synced to disk. Only then is the source deleted.
-3. A region that the server is using is left for later and reported as SKIPPED. `limitations.md` says how to finish those.
-4. A region that fails is tried 3 times. The job stops after the folder with the failure, and the source of every failed file is still there.
+The job converts the `region`, `entities` and `poi` folders of the world, one after the other. A file that fails is tried 3 times. If it still fails, it stays as it was, and the job stops after that folder.
 
-When a region already has more than one file, the converter compares them chunk by chunk:
+While a job converts a world to `.mca`, new regions of that world are `.mca` files too. That ends with the job. If the format of the world is still `LINEAR`, the next start converts everything to `.linear` again.
 
-| What it finds | What it does |
+### Check the result
+
+A region that the server is using is left as it is. The answer does **not** tell you: the job still ends with `Finished 100%`, and the log has a line for each such file:
+
+```text
+Linear conversion: <file> was left for later: <reason>
+```
+
+Run the same command without `--execute` to see what is left:
+
+```text
+/linear convert world --to-mca
+```
+
+The conversion is complete when the answer says `0 candidate file(s)`. If files are left, restart the server and convert again before players join.
+
+A finished job also says `Your old files are still there`. That is true only for files that were left or failed.
+
+### When a region has more than one file
+
+| What the job finds | What it does |
 | --- | --- |
-| One file has every chunk of the others | Keeps that content in the target and deletes the redundant files |
-| The target cannot be read, the source can | Moves the target to `linear-conflicts/` and converts |
-| The files hold different chunks | FAILED; no file is touched. Compare them and move one away |
-| The file the server would use cannot be read | FAILED; no file is touched |
+| One file has every chunk of the others | Keeps that content and deletes the other files |
+| The file at the target cannot be read, another one can | Moves the unreadable file to `linear-conflicts` and converts the other |
+| The files have different chunks | Fails and changes nothing. Compare the files and move one away |
+| The file that the server uses cannot be read | Fails and changes nothing |
 
-The job first saves the unsaved changes of the world's folders. If a folder still has unsaved changes after that, nothing is converted and the answer has `quiesce gate: <n> folder(s) still dirty after flush; convert NOT started`. Other worlds do not matter.
+### Messages that stop a job
 
-Only one conversion can run per storage folder at a time. A second `--execute` on a folder that is already converting is rejected with `conversion already running for <folder>` and blocks nothing. Jobs for different worlds run at the same time, each on its own thread, so start them one by one if the disk is slow.
-
-The dry-run list is made from file names and layouts, without reading the chunks. It can therefore include a region that the real run skips or reports as FAILED.
-
-Every leg converts all three storage folders of the world (`region/`, `entities/`, `poi/`), so a full revert to `.mca` leaves nothing behind. Converting `entities/` and `poi/` while the server runs touches files the server reopens often, so prefer a quiet server (or convert right after a restart), and follow the backup rule above.
+| Message | Meaning |
+| --- | --- |
+| `conversion already running for <folder>` | Another job has this world. Wait for it |
+| `quiesce gate: <n> folder(s) still dirty after flush; convert NOT started` | The server kept writing to the world. Try again when it is quiet |
+| `<option> is not supported any more, ...` | `--to v1`, `v2`, `v3`, `blinear` and `pumpkin`, `--to-blinear` and `--grid` are gone. Use `--to linear` |
 
 ## Queue
 
-Conversion jobs run in the background and are forgotten at a restart. You manage them by job id; the first 8 characters are enough to name one, and fewer than 4 are refused.
+A conversion runs in the background. The first 8 characters of its id are enough, and at least 4 are needed. A restart forgets all jobs.
 
-- `/linear queue list` lists all known jobs.
-- `/linear queue status <jobId>` shows the details of one job.
-- `/linear queue pause <jobId>` and `/linear queue resume <jobId>` hold a running job and start it again. Files that already began are finished first.
-- `/linear queue cancel <jobId>` stops a job after the files that already began. Converted files stay converted; run the command again to continue.
-- `/linear queue clear` forgets finished jobs.
+| Command | What it does |
+| --- | --- |
+| `/linear queue list` | Lists the jobs |
+| `/linear queue status <id>` | Shows one job |
+| `/linear queue pause <id>` | Holds a running job. Files that already began are finished |
+| `/linear queue resume <id>` | Continues a paused job |
+| `/linear queue cancel <id>` | Ends a job. Files that are converted stay converted |
+| `/linear queue clear` | Forgets the jobs that ended |
+
+Jobs of different worlds run at the same time. On a slow disk, start one after the other.
 
 ## Help
 
-`/linear help` prints a short plain-language summary of these commands in game.
+`/linear help` shows a summary in game.
+
+## Save commands
+
+LinearMC changes three commands of the server. Their permissions stay the same. On Folia, which has no `save-all`, LinearMC adds it.
+
+### save-all flush
+
+`save-all flush` returns when every region file and player file is on disk. The chunks are saved first and the players after them, also when `coupled-save` is off. Then it replaces the marker `<level>/linear-checkpoint/save-all.done`, where `<level>` is the main world folder:
+
+```json
+{"id":7,"startMs":1767225600000,"endMs":1767225601200,"regions":12,"failed":0}
+```
+
+- `id` grows by one with each `save-all`, also after a restart.
+- `failed` counts what could not be saved. **Trust the save only when `failed` is 0 and the `id` is new.** Above 0, the command also reports a failure.
+
+The save fails when the disk takes too long. On Paper the limit is 20 seconds, and the server does not tick while it waits. On Folia and CanvasMC it is 60 seconds, and the server goes on.
+<!-- TODO(E5, save-barrier-smoke.sh on every host): confirm on real servers. -->
+
+`save-all` without `flush` returns earlier and writes no marker.
+
+The [operator manual](../release/OPERATOR-NOTES.md#backups-of-a-running-server) shows how to use the marker in a backup script.
+
+### save-off and save-on
+
+`save-off` also pauses the periodic save of players. It ends by itself after [`save-off-max-duration`](configuration.md#settings), 120 seconds by default, because a backup program that dies would leave saving off for ever. The console and the operators see:
+
+```text
+Saving was off for 120 s, longer than linear.save-off-max-duration (120 s): saving re-enabled automatically. Run save-off again if you still need it.
+```
+
+`save-on` turns saving on again.

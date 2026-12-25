@@ -1,129 +1,182 @@
 # Linear format requirements: read V1 / V2 / V3 / B_LINEAR / PUMPKIN, write V3
 
-Status: normative for the Kotlin core (`core/`). Five layouts are read, and
-only V3 is written. Sources: DivineMC
-`region/linear/` (cloned 2026-10-02, sparse) and Pumpkin
-`crates/pumpkin-world/src/chunk/format/linear.rs` (cloned 2026-10-02,
-sparse). All integers big-endian everywhere.
+This page is the normative specification of the region files. LinearMC reads
+five layouts and writes only V3. The code is in
+`core/src/main/kotlin/io/linearmc/layout/`.
 
-Shared magic: `0xC3FF13183CCA9D9A` (`C3 FF 13 18 3C CA 9D 9A`), 8-byte footer
-repeats the header magic on every `.linear` layout. B_LINEAR has its own.
+The layouts come from two projects, both read on 2026-10-02: DivineMC
+(`region/linear/`) and Pumpkin
+(`crates/pumpkin-world/src/chunk/format/linear.rs`).
 
-A chunk has the index `x + z * 32` inside its region, with x and z from 0 to
-31. This is the "slot order" below.
+Terms used below:
+
+- All integers are big-endian.
+- A region has 32 x 32 chunks. The chunk at `x`, `z` (0 to 31 inside the
+  region) has the index `x + z * 32`. **Slot order** is the order of this index.
+- **Magic** is `0xC3FF13183CCA9D9A`, the bytes `C3 FF 13 18 3C CA 9D 9A`. Every
+  `.linear` layout starts with it and repeats it in its last 8 bytes, the
+  footer. B_LINEAR has other values.
+- Times are in seconds, unless a table says milliseconds.
 
 ## 1. On-disk layouts (normative)
 
 ### 1.1 V1: single zstd blob. Header 32 B, wires 1 and 2 (alias), read only
 
-| off | size | field |
+| Offset | Size | Field |
 |---|---|---|
-| 0 | 8 | `long SUPERBLOCK` |
-| 8 | 1 | `byte version` (1 or 2) |
-| 9 | 8 | `long timestamp` (seconds, widened) |
-| 17 | 1 | `byte compressionLevel` (ignored on read) |
-| 18 | 2 | `short chunkCount` (non-empty, <= 1024) |
-| 20 | 4 | `int dataCount` = compressed length |
-| 24 | 8 | `long 0` reserved |
-| 32 | dataCount | one zstd frame (checksum) |
-| 32+dataCount | 8 | `SUPERBLOCK` footer |
+| 0 | 8 | magic |
+| 8 | 1 | version, 1 or 2 |
+| 9 | 8 | time, not used |
+| 17 | 1 | compression level, not used |
+| 18 | 2 | number of chunks that exist, at most 1024 |
+| 20 | 4 | `dataCount`, the size of the compressed data |
+| 24 | 8 | 0, reserved, not used |
+| 32 | `dataCount` | one zstd frame with a checksum |
+| 32 + `dataCount` | 8 | footer |
 
-Payload: table `1024 x (int uncompressedSize + int timestamp)`, then
-concatenated raw chunk bytes in slot order (absent slots contribute 0
-bytes). No bytes may follow the last chunk. Hash: none (zstd checksum
-only). DivineMC `parse` does NOT validate the footer value and resets
-timestamps to now; we preserve stored timestamps (documented divergence)
-and validate the footer.
+The frame holds a table of 1024 times `int size` + `int time`, and then the
+bytes of every chunk in slot order. Size 0 means that the chunk is absent. No
+bytes may follow the last chunk. The sizes add up to 1 GiB at most.
+
+The only checksum is the one of zstd. The stored times are kept and the footer
+is checked. DivineMC does neither: its `parse` sets every time to now.
 
 ### 1.2 V2: bucketed, wire 3, read only. Header 155 B + features
 
-`8 magic + 1 ver(3) + 8 timestamp + 1 grid + 4 regionX + 4 regionZ +
-128 bitmap + features`, where features = repeats of
-`[u8 nameLen][name][u32 value]`, terminated by `0x00` (empty = 1 byte).
-Bitmap is MSB-first: `bit j of byte i = (b >> (7-j)) & 1`. No hash covers
-it, so it is skipped on read: a wrong bit would make a stored chunk look
-absent. Whether a chunk is there is decided by its bucket. Timestamp and
-region position are not used either.
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 8 | magic |
+| 8 | 1 | version, 3 |
+| 9 | 8 | time, not used |
+| 17 | 1 | grid: 1, 2, 4, 8, 16 or 32 |
+| 18 | 4 + 4 | region X and Z, not used |
+| 26 | 128 | bitmap of the chunks, not used |
+| 154 | 1 or more | features, not used |
 
-Table: `grid x grid` entries of 13 B: `int bucketSize` (0 = absent) +
-`byte bucketCompressionLevel` + `long bucketHash` (XXH64 seed 0 over the
-**compressed** bucket bytes, 0 when absent).
+**Bitmap.** Most significant bit first: bit `j` of byte `i` is
+`(b >> (7 - j)) & 1`. No hash covers it, and one wrong bit would make a stored
+chunk look absent. So a reader must skip it: the bucket decides whether a chunk
+exists.
 
-Bucket body: one zstd frame per bucket; decompressed stream is a
-sequence over the bucket's slots: present =
-`int (len+8)` + `long timestamp` + `len` NBT bytes; absent =
-`int 0` + `long timestamp` (12 B slot header; the reader must consume
-the timestamp even for absent slots).
+**Features.** Any number of `[u8 length][name][u32 value]`, ended by one byte
+`0x00`. There may be at most 64, and their names and values may take at most
+4096 bytes together.
 
-Bucket and slot order run along z first. With `side = 32 / grid`, slot `s`
-of bucket `b` is the chunk `x = b / grid * side + s / side`,
+**Table.** `grid x grid` entries of 13 bytes:
+
+| Size | Field |
+|---|---|
+| 4 | size of the compressed bucket, 0 when it is absent |
+| 1 | compression level, not used |
+| 8 | XXH64 with seed 0 of the **compressed** bucket, 0 when it is absent |
+
+**Buckets.** One zstd frame per bucket. It unpacks to one entry per slot:
+
+- present: `int (length + 8)` + `long time` + `length` bytes of NBT;
+- absent: `int 0` + `long time`. The reader must also consume this time.
+
+A present chunk has at least 1 byte, and no bytes may follow the last slot.
+
+Buckets and slots run along z first. With `side = 32 / grid`, slot `s` of bucket
+`b` is the chunk `x = b / grid * side + s / side`,
 `z = b % grid * side + s % side`.
 
-Footer 8 B `SUPERBLOCK`, validated. Hash mismatch aborts (fail high).
+**Footer.** The magic, which must be right. A wrong hash refuses the file.
 
 ### 1.3 V3: bucketed, wire 4, read and write. Header 10 B
 
-`8 magic + 1 ver(4) + 1 grid`. No timestamp, coords, bitmap, or
-features. Table: `grid x grid` entries of 12 B: `int bucketSize` +
-`long bucketHash` (same XXH64). Bucket bodies and footer identical to
-V2, and so is the order of buckets and slots. The level is a write-time
-choice only and is not stored.
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 8 | magic |
+| 8 | 1 | version, 4 |
+| 9 | 1 | grid: 1, 2, 4, 8, 16 or 32 |
+
+V3 has no time, position, bitmap or features in its header. Its table has
+`grid x grid` entries of 12 bytes: `int size` + `long hash`, with the meaning
+they have in V2. Buckets, their order, the order of slots and the footer are
+those of V2. The compression level is not stored.
 
 How the core writes it:
 
-- A new region, and one that comes from V1, Pumpkin or B_LINEAR, gets a
-  grid of 8x8 buckets with 4x4 chunks each. Header and table take 778 B.
-- A region read from V2 or V3 keeps its grid, whichever it is.
-- A bucket without chunks has size 0, hash 0 and no frame, so the times of
-  its slots are lost. An absent slot in any other bucket keeps its time.
+- A new region, and one that comes from V1, Pumpkin or B_LINEAR, gets a grid of
+  8: 64 buckets of 4 x 4 chunks. Header and table take 778 B.
+- A region that was read from V2 or V3 keeps its grid.
+- A bucket without chunks has size 0, hash 0 and no frame, so the times of its
+  slots are lost. In any other bucket an absent slot keeps its time.
 - Frames are compressed at the configured level, with the zstd checksum on.
-- A frame that did not change is written again byte for byte, also when it
-  came from a V2 file.
-- The same chunks, times, level and library versions give the same bytes:
-  the header has no clock value.
-- A region that never had a chunk gets no file. One whose chunks were all
-  deleted keeps a file without frames.
+- A frame that did not change is written again byte for byte, also when it came
+  from a V2 file.
+- The same chunks, times, level and library versions give the same bytes. The
+  header has no clock value.
+- When the server opens a new region, it gets a file without frames at once
+  (786 B), so no later lookup takes it for missing. A region whose chunks were
+  all deleted keeps such a file too.
 
 ### 1.4 PUMPKIN: bucketed, wire 2, `.linear` extension, read only
 
-Superblock 26 B: `8 magic + 1 ver(2) + 8 newest-timestamp +
-1 grid + 4 regionX + 4 regionZ`. Then 128 B bitmap (**LSB-first**:
-`bit = i % 8`, the opposite of V2), features in the same
-`[u8 len][key][u32 val] 0x00`-terminated encoding, both skipped on read, table
-`grid x grid` of 13 B (`u32 size` + `i8 level`, always 1, ignored on
-read + `u64 xxhash` seed 0), one `ruzstd Fastest` frame per bucket,
-footer 8 B validated.
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 8 | magic |
+| 8 | 1 | version, 2 |
+| 9 | 8 | newest time, not used |
+| 17 | 1 | grid: 1, 2, 4, 8, 16 or 32 |
+| 18 | 4 + 4 | region X and Z, which must match the file name |
+| 26 | 128 | bitmap, not used. **Least significant bit first** (`bit = i % 8`), the opposite of V2 |
+| 154 | 1 or more | features, encoded and limited as in V2, not used |
 
-Bucket body differs from V2/V3 in one field: slots are
-`u32 size` + `u64 timestamp` + `size` NBT bytes, i.e. the stored length
-is the raw NBT length (**not** len+8). Absent slots are `u32 0` (+ 8 B
-timestamp). Buckets and slots run along x first, the opposite of V2/V3:
-with `side = 32 / grid`, slot `s` of bucket `b` is the chunk
-`x = b % grid * side + s % side`, `z = b / grid * side + s / side`.
-Hash mismatch skips the bucket and continues upstream; we fail high
-instead (documented divergence). A time that does not fit in 31 bits is
-read as the largest one that does.
+The table is the one of V2. Its level byte is always 1 and is not used. The
+frames come from the `Fastest` level of `ruzstd`. The footer must be right.
+
+Buckets differ from V2 and V3 in two ways:
+
+- The stored length is the length of the NBT, **not** `length + 8`. An absent
+  slot is `u32 0` + 8 bytes of time.
+- Buckets and slots run along x first. With `side = 32 / grid`, slot `s` of
+  bucket `b` is the chunk `x = b % grid * side + s % side`,
+  `z = b / grid * side + s / side`.
+
+A time that does not fit in 31 bits is read as the largest one that does. A
+wrong hash refuses the file; Pumpkin skips the bucket and goes on.
 
 ### 1.5 B_LINEAR: master and swap, read only
 
-A region is a `.b_linear` master, a `.b_linear.swp` swap that a crash can
-leave beside it, or both. Reading changes neither file.
+A region is a `.b_linear` file (the master), a `.b_linear.swp` file (the swap,
+which a crash can leave behind), or both. Reading changes neither.
 
-Both hold each chunk in an **envelope**: `int payloadLength` +
-`long timeMillis` + `int hash` + payload. The hash is xxHash32 of the
-payload with the seed of the file. The time is divided by 1000, rounding
-down.
+**Envelope.** Both files hold each chunk as `int payloadLength` +
+`long timeMillis` + `int hash` + payload. The hash is xxHash32 of the payload
+with the seed of the file. The time is divided by 1000 and rounded down. A valid
+envelope with an empty payload means that there is no chunk.
 
-Master: 18 B header (`8 magic 0xFFFFDFF7EDDAFD97` + `1 ver(2)` + 9 B that
-are ignored), then one zstd stream with 1024 times `int length` + envelope
-in slot order, where length 0 means absent. The seed is `0x0721`; a master
-left by a crash can have the seed of its swap, so both are tried.
+**Master.**
 
-Swap: `8 magic 0x0001145141919810` + `1 ver(2)` + `int seed` at offset 9,
-then from offset 21 a table of 1024 times `long offset` + `long size` +
-`byte live`. A sector is `int unpackedLength` + one LZ4 block with the
-envelope. A sector that is not live says nothing about its chunk: it was
-deleted or never saved, so the copy in the master stays.
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 8 | `0xFFFFDFF7EDDAFD97` |
+| 8 | 1 | version, 2 |
+| 9 | 9 | not used |
+| 18 | rest | one zstd stream |
+
+The stream has 1024 times `int length` + envelope, in slot order. Length 0 means
+absent. No bytes may follow the last one. The seed is `0x0721`. A master that a
+crash left can have the seed of its swap, so both are tried.
+
+**Swap.**
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 8 | `0x0001145141919810` |
+| 8 | 1 | version, 2 |
+| 9 | 4 | seed |
+| 13 | 8 | not used |
+| 21 | 1024 x 17 | table in slot order: `long offset` + `long size` + `byte live` |
+
+A sector is `int unpackedLength` + one LZ4 block that holds the envelope. It
+starts after the table and ends inside the file. Only `live = 1` counts. Any
+other value says nothing about the chunk, which was deleted or never saved, so
+the copy in the master stays.
+
+**Which copy is read.**
 
 | Master | Sector in the swap | Chunk that is read |
 |---|---|---|
@@ -133,53 +186,53 @@ deleted or never saved, so the copy in the master stays.
 | unreadable | at least one valid in the file | the ones of the swap; the master is copied to `linear-conflicts/` |
 | unreadable | no valid one | the region does not open |
 | absent | at least one valid | the ones of the swap |
+| absent | no valid one | the region is absent |
 
-A valid sector equal to the chunk that the master has at another position,
-and that the swap has only once, counts as damaged. Older versions could
-leave this after a crash while the swap was being compacted.
+A valid sector counts as damaged when the master has the same chunk at another
+position and the swap has it only once. Older versions could leave this after a
+crash while the swap was being compacted.
 
 ## 2. Functional requirements
 
-- FR1: read all five layouts on every supported leg (Folia 26.3,
-  CanvasMC 26.3, Horizon 26.1-26.3).
-- FR2: write only V3, with the rules of section 1.3, always as
-  `tmp + fsync + atomic move + folder fsync`.
-- FR3: opening and reading never change a file. The first save after a
-  change rewrites an older layout as V3. `/linear convert` does it without
-  a change, and its targets are V3 and `.mca` only.
-- FR4: self-aware detection. The extension routes `.mca` and `.b_linear`;
-  every `.linear` file is identified by full validation (section 4).
-  Payload bytes are never reinterpreted across layouts.
-- FR5: a rewrite preserves the payload bytes and the time of every chunk.
-  Chunks over 500 MiB are rejected. `len+8` (V2, V3) and raw `len`
-  (Pumpkin) are handled per layout, never guessed.
-- FR6: a hash mismatch refuses the file in all bucketed layouts. No silent
-  bucket skip.
-- FR7: before a B_LINEAR region is replaced, the new `.linear` file is read
-  back and must have every chunk with the same content. If any part of the
-  old files was damaged, they stay.
-- FR8: before a Pumpkin file is replaced, it is copied to
-  `linear-legacy/<region|entities|poi>/` beside the storage folder. Nothing
-  can write that layout any more, so the copy is the only way back.
+- **FR1.** Every supported leg reads all five layouts.
+- **FR2.** Only V3 is written, with the rules of section 1.3, always as a
+  temporary file, fsync, atomic rename and fsync of the folder.
+- **FR3.** Opening and reading never rewrite a region. The first save after a
+  change rewrites an older layout as V3. `/linear convert` does it without a
+  change, and it writes only V3 and `.mca`. A file of 0 bytes holds no region:
+  it is renamed to `<name>.corrupt-<time>`.
+- **FR4.** The extension selects `.mca` and `.b_linear`. Every `.linear` file is
+  identified by validating it (section 4). The bytes of one layout are never read
+  as another.
+- **FR5.** A rewrite keeps the bytes and the time of every chunk. A chunk over
+  500 MiB is refused. Whether the stored length includes the 8 bytes of the time
+  depends on the layout and is never guessed.
+- **FR6.** In every bucketed layout a wrong hash refuses the file. No bucket is
+  skipped in silence.
+- **FR7.** Before a B_LINEAR region is replaced, the new `.linear` file is read
+  back and must have every chunk with the same content. If any part of the old
+  files was damaged, they stay.
+- **FR8.** Before a Pumpkin file is replaced, it is copied to
+  `linear-legacy/<region|entities|poi>/` beside the storage folder. Nothing writes
+  that layout any more, so the copy is the only way back.
 
 ## 3. Non-functional requirements
 
-- NFR1 (perf): opening a V2 or V3 file unpacks no bucket. Reading a chunk
-  unpacks only its bucket, and a save compresses only the buckets that
-  changed.
-- NFR2 (safety): the limits apply to all readers: 1 GiB per file and per
-  unpacked bucket, 500 MiB per chunk. The size that a frame declares is only
-  a hint.
-- NFR3 (durability): after a crash at any point, a region file is the old
-  one or the new one.
-- NFR4 (compat): V3 output stays readable by the last Java version, with
-  equal chunks and times. Bytes of compressed frames are not compared,
-  because they change with the zstd version.
+- **NFR1, speed.** Opening a V2 or V3 file unpacks no bucket. Reading a chunk
+  unpacks only its bucket. A save compresses only the buckets that changed.
+- **NFR2, limits.** Every reader accepts at most 1 GiB per file, 1 GiB per
+  unpacked bucket and 500 MiB per chunk. The size that a zstd frame declares is
+  only a hint.
+- **NFR3, durability.** After a crash at any point, a region file is the old one
+  or the new one.
+- **NFR4, compatibility.** The last Java version (v1.4.0) can read V3 files, with
+  equal chunks and times. One case is excepted: it refuses a V3 file with grid 1
+  and no chunks, because that file has only 30 bytes. Compressed bytes are not
+  compared, because they change with the zstd version.
 
 ## 4. Detection algorithm (normative)
 
-The version byte selects the candidates. Each one is validated, not guessed
-from single fields:
+The version byte selects the candidates:
 
 | Version byte | Candidates |
 |---|---|
@@ -187,40 +240,42 @@ from single fields:
 | 2 | V1 and PUMPKIN, both always tried |
 | 3 | V2 |
 | 4 | V3 |
-| other | none, error |
+| other | none, which is an error |
 
-1. V1: magic + `chunkCount <= 1024` + `fileLength == 32 + dataCount + 8` +
-   footer magic.
-2. V2 and V3: magic + grid is 1, 2, 4, 8, 16 or 32 + features end within 64
-   entries and 4 KiB (V2) + the frame sizes add up to the exact file length +
-   footer magic + the hash of every frame.
-3. PUMPKIN: the same as V2, and `regionX/Z` **equal the `r.X.Z` filename
-   coordinates**.
+A candidate fits when all of its checks pass:
 
-Exactly one candidate must validate. Zero is a corrupt-file error with the
-reason of each candidate. Two is an ambiguous-layout error. Neither case may
-fall through into another reader.
+1. **V1:** the magic; at most 1024 chunks;
+   `file length == 32 + dataCount + 8`; the footer.
+2. **V2 and V3:** the magic; a valid grid; the features end within their limits
+   (V2); the frame sizes add up to the exact length of the file; the footer; the
+   hash of every frame, which must be 0 for an absent bucket.
+3. **PUMPKIN:** the checks of V2, and the region X and Z are **those of the file
+   name** `r.X.Z`.
 
-A dry run and the choice of files for a conversion need only the layout.
-They read the start and the end of the file, and read it whole only when it
-may be Pumpkin.
+Exactly one candidate must fit. None is a corrupt file, and the error has the
+reason of each candidate. Two is an ambiguous file. Neither case may fall through
+to another reader.
+
+A dry run and the choice of files for a conversion need only the layout. They
+read the start and the end of the file, and the whole file only when it may be
+Pumpkin.
 
 ## 5. Rules for the code
 
-- R1: V2, V3 and PUMPKIN share one reader that is described by parameters:
-  bytes added to the stored length, bucket order, long or short header,
-  strict position and time. V1 and B_LINEAR have a reader each.
-- R2: there is one writer.
-- R3: the reader never uses the V2 or Pumpkin bitmap to decide whether a
-  chunk exists.
-- R4: every layout has golden files in `core/src/test/resources/golden/`,
-  with the checksum of every chunk.
-- R5: divergences from upstream are documented here, not just in code.
+- **R1.** V2, V3 and PUMPKIN share one reader, described by parameters: bytes
+  added to the stored length, order of the buckets, long or short header, strict
+  position and time. V1 and B_LINEAR have a reader each.
+- **R2.** There is one writer.
+- **R3.** No reader uses the bitmap of V2 or Pumpkin to decide whether a chunk
+  exists.
+- **R4.** Every layout has golden files in `core/src/test/resources/golden/`, with
+  the checksum of every chunk.
+- **R5.** A divergence from upstream is documented here, not only in the code.
 
 ## 6. Divergences from upstream
 
-- Features are capped at 64 entries and 4 KiB, their names are not
-  validated, and bytes after the footer are rejected.
-- Timestamps are preserved, a wrong hash refuses the file, and every write
-  is synced.
-- Empty buckets are left out of V3 files, as DivineMC does.
+- The features have limits, their names are not validated, and bytes after the
+  footer are refused.
+- Times are kept, a wrong hash refuses the file, and every write is synced to
+  disk.
+- V3 files leave out empty buckets, as DivineMC does.

@@ -1,18 +1,24 @@
 # Folia server leg, line 26.3
 
-Supported release leg.
+Five small patches connect Folia to the adapter. They only call `io.linearmc`:
+every rule is in `adapter/` or `core/`, at the root of the repository. The pin is
+in [../upstream.properties](../upstream.properties).
 
-Upstream pin: Folia branch ver/26.3.x at eca40f9 (build 26), game version 26.3.
-Replaces the archived 26.1.x leg (versions/servers/removed/26.1.x); Folia 26.1.2 hosts use the Horizon plugin.
-Pin source: upstream.properties in the parent folder.
+| Patch | What it does |
+| --- | --- |
+| `minecraft-0021` | Opens, evicts and upgrades region files in any format; allows `--forceUpgrade` and `--recreateRegionFiles` again |
+| `minecraft-0022` | Saves players after their chunks, `save-all` by region, the stop, `save-off` |
+| `minecraft-0023` | Registers `save-all`, and converts worlds before plugins load |
+| `paper-0014` | The `region-format` keys, for the server and for each world |
+| `paper-0015` | `/linear` and `/linearstats`, `Player#saveData`, and the upgrader for `--recreateRegionFiles` alone |
 
-Patches live with each fork and are applied at build time. Hunks used by more
-than one leg live once in the `common/` folder next door.
+`scripts/stage.sh folia` builds the adapter jar, puts it in the `linearmc-repo/`
+folder of the fork, adds the dependencies with `build-hunk.py`, and applies the
+patches.
 
-Core storage logic lives in `linear-core` at the repo root, and the patches
-stay thin and delegate to it. Build gates enforce the split: patches hold no
-new storage code, and the core holds no server-specific code.
+`tests/LinearNmsTestSuite.java` is the only test source here. It runs the
+compiled tests of the adapter on the patched server. `HookTest` fails when a call
+of a patch is gone, so add every new call to it.
 
-For format, behavior and settings, see `docs/architecture.md`,
-`docs/configuration.md`, `docs/observability.md` and `docs/limitations.md`,
-plus the operator notes and release notes under `release/`.
+[CONTRIBUTING.md](../../../../CONTRIBUTING.md) has the rules for patches, and
+[architecture.md](../../../../docs/architecture.md) what the calls do.

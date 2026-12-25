@@ -1,27 +1,31 @@
 ---
 name: linearmc-review
-description: Expert review of a LinearMC change with a 0-10 score per dimension backed by file:line evidence, iterated until 10. Use after implementing anything non-trivial, before merging or releasing, or when asked to review a diff.
+description: Expert review of a LinearMC change with a 0-10 score per dimension backed by file:line evidence, repeated until 10. Use after implementing anything non-trivial, before merging or releasing, or when asked to review a diff.
 ---
 
-# Expert review loop (ai-memory implementation rule)
+# Expert review loop
 
-Research → implement → **review (0–10, evidence-backed)** → fix every flagged issue → re-review until each dimension scores 10 → extensive tests (skill `linearmc-test`).
+Review, fix every finding, review again until each score is 10. Then run the tests (skill
+`linearmc-test`).
 
-Use at most 3 parallel reviewer sub-agents. Prompts are in English, and each reviewer gets the diff (`git diff main...HEAD`), not your conclusions.
+Give a reviewer the diff (`git diff main...HEAD`), not your conclusions. Use at most 3
+reviewers at the same time, with prompts in English.
 
 ## Dimensions
 
-| Reviewer | Scores | Must check |
-| --- | --- | --- |
-| Data safety | 0–10 | Read paths find every existing format; atomic writes; stop/save durability; no negative-cache poisoning; revert path; crash windows |
-| Leg parity | 0–10 | Same behaviour on Folia, Canvas and Horizon (all 3 hosts); `parity/capabilities.yml` updated; `scripts/parity-check.sh` green |
-| Core and modularity | 0–10 | Logic in `linear-core`, not duplicated in legs; NMS-free core; seams instead of imports; tests per public behaviour |
-| Upstream robustness | 0–10 | Mixin targets verified on 26.1.2/26.2/26.3 bundles; `require = 0` only for host-optional targets; patches `git am`-clean; `MIXIN-CONTRACT.md` and `OVERLAY.md` updated |
-| Performance | 0–10 | No new per-chunk allocation or syscalls on the hot path without a measurement |
+| Dimension | Must check |
+| --- | --- |
+| Data safety | A region is found in every format; nothing unreadable counts as absent; atomic and synced writes; a source is deleted only after its copy was compared; stop and save order; what a crash between any two steps leaves; the way back |
+| Threads | One copy of a region in memory; no I/O under a short lock; no forced flush on a pool thread; eviction or conversion while another thread uses the file |
+| Leg parity | The same behaviour on Folia, CanvasMC and Horizon with its three hosts; `parity/capabilities.yml` updated |
+| Place of the code | Rules in `core/`, server types in `adapter/`, only calls in patches and mixins; a test per public behaviour |
+| Upstream | Mixins checked on every pinned bundle; `require = 0` only where a host lacks the method; `HookTest`, `MIXIN-CONTRACT.md` and `OVERLAY.md` updated; patches clean with `git am` |
+| Performance | No new allocation, copy or system call per chunk without a measurement |
 
-## Scoring rules
+## Scoring
 
-- Justify every score, high or low, with facts: `path:line`, the code, or a command output.
-- A score below 10 lists the exact fixes needed. A 10 states why nothing is left.
-- Unverified claims ("should work on Folia") cap the dimension at 7 until a test or live run proves them.
-- Final output: a table of dimension, score and evidence, then the fix list. Iterate until every dimension is 10, then run the full test pyramid.
+- Every score has evidence: `path:line`, the code, or the output of a command.
+- Below 10, list the exact fixes. For a 10, say why nothing is left.
+- A claim without proof ("should work on Folia") limits the score to 7 until a test or a
+  real server proves it.
+- The result is a table of dimension, score and evidence, and then the list of fixes.

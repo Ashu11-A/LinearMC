@@ -1,34 +1,44 @@
 ---
 name: linearmc-explore
-description: Map LinearMC code fast. Use when locating where a behaviour lives, finding the equivalent of a symbol on the Folia patches / Canvas overlay / Horizon plugin, understanding the save/open path, or reading upstream Paper/Folia/Canvas/Horizon/DivineMC/Pumpkin sources as reference.
+description: Map LinearMC code fast. Use when locating where a behaviour lives, finding the same hook on the Folia patches, the CanvasMC overlay or the Horizon mixins, understanding the save or open path, or reading the upstream code of Paper, Folia, Canvas or Horizon.
 ---
 
 # Exploring LinearMC
 
 ## Where things live
 
-| Concern | Core (`linear-core/`) | Folia fork | Canvas fork | Horizon plugin |
-| --- | --- | --- | --- | --- |
-| Region open / name / probe | `format/.../probe/LinearStorageProbe`, `AbstractRegionFileFactory` | `versions/servers/26.3/folia/patches/minecraft-0009-*` | `versions/servers/26.3/canvasmc/overlay/nms/*RegionFileStorage*.patch` | `versions/plugins/horizon/1.0.0/src/main/.../mixins/RegionFileStorageMixin.java` |
-| Codec (V1/V2/V3/B_LINEAR/Pumpkin) | `codec/` (`LinearRegionFile`, `BufferedLinearRegionFile`, `versions/*`) | — | — | `Horizon*RegionFile` wrap core files |
-| Flush / save / stop | `flush/` (`LinearFlushCoordinator`, `flush/FlushReports`) | `minecraft-0017`, `minecraft-0009` (flush unlock) | overlay `ServerChunkCache`, `RegionShutdownThread` | `mixins/MinecraftServerMixin`, `LinearShutdownBarrier`, heartbeat in `LinearPlugin` |
-| Config + sysprops | `config/` (`LinearPolicy`, `LinearFileConfig`, `LinearFormatOverride`) | `paper-0008`, `paper-0010` | overlay `config/*` (Canvas world/global config) | `src/plugin/resources/config.yml`, `LinearFormatPolicy` |
-| Conversion | `convert/` (`pipeline/ConversionPipeline`, `routing/ExplicitConvertRouter`) | `paper-0011`, `minecraft-0015` | `26.3/canvasmc/paper-server/.../LinearStartupConversion.java` | `LinearCommand` (convert only) |
-| Commands | `command/` (parser, queue, stats views) | `paper-0009` (embedded `CommandLinear`) | `canvasmc/paper-server/.../CommandLinear.java` | `src/plugin/.../LinearCommand.java` |
+| Concern | `core/` (`io.linearmc.*`) | `adapter/` (`io.linearmc.server`) | Folia (`folia/patches/`) | CanvasMC (`canvasmc/overlay/`) | Horizon (`mixins/`) |
+| --- | --- | --- | --- | --- | --- |
+| Region lookup, open, eviction | `region/Regions`, `region/LinearRegion` | `HostFiles`, `LinearFile`, `AnvilStore` | `minecraft-0021` | `nms/*RegionFileStorage*`, `nms/*RegionStorageUpgrader*` | `RegionFileStorageMixin`, `RegionStorageUpgraderMixin` |
+| Layouts | `layout/*`, `region/Envelope` | none | none | none | none |
+| Durable files, files set aside | `region/SafeFiles` | none | none | none | none |
+| When to save | `flush/FolderFlush`, `flush/FlushPool` | `FlushEvents` | `minecraft-0021`, `minecraft-0022` | `nms/*ServerChunkCache*` | `ServerChunkCacheMixin` |
+| `save-all`, `save-off`, stop | `save/SaveBarrier`, `save/SaveLease` | `RegionSave`, `HostSave` | `minecraft-0022`, `minecraft-0023` | `nms/*SaveAllCommand*`, `nms/*MinecraftServer*` | `SaveAllCommandMixin`, `CommandsMixin`, `MinecraftServerMixin` |
+| Player files | `save/CoupledSave`, `save/PlayerFiles` | `HostSave`, `PlayerHooks` | `minecraft-0022`, `paper-0015` | `nms/*Player*`, `nms/*ServerStatsCounter*`, `paper/*CraftPlayer*` | the player mixins, `ServerStatsCounterMixin` |
+| Settings | `config/Config` | `ConfigFile` | `paper-0014` | `config/*` | `src/plugin/resources/config.yml` |
+| Conversion | `convert/*` | `StartupHost` | `minecraft-0023` | `nms/*DedicatedServer*` | `DedicatedServerMixin` |
+| Commands, statistics | `command/*`, `flush/FolderStats` | `BukkitCommand` | `paper-0015` | `paper/*PaperCommands*` | `LinearPlugin` in `src/plugin` |
 
-Capability → leg evidence for every user-facing feature: `parity/capabilities.yml`
-(`scripts/parity-check.sh --matrix` prints the table).
+`scripts/parity-check.sh --matrix` prints every capability per leg, and
+`parity/capabilities.yml` has the file and symbol of each.
 
-## Fast recipes
+## Recipes
 
-- Same symbol on every leg: `grep -rn "<symbol>" linear-core versions/servers/26.3 versions/plugins --include=*.java --include=*.patch | grep -v removed/`
-- Leg code embedded in a Folia patch: search the `.patch` text; added lines start with `+`.
-- Host shape (what a mixin really hits): `unzip` the class from the dev-bundle jar (`versions/plugins/horizon/1.0.0/.gradle/caches/paperweight/taskCache/mappedServerJar.jar`) and `javap -p -c`.
-- Upstream sources: `proof/refs/<Project>` (git-ignored shallow clones; refresh with `git -C proof/refs/<P> pull --depth 1`). Paper's chunk system is in `proof/refs/Paper/paper-server/patches/features/0003-Moonrise-optimisation-patches.patch`; Folia's stop path in `proof/refs/Folia/folia-server/minecraft-patches/features/0001-Region-Threading-Base.patch`.
-- History and decisions: ai-memory `memory_query` (`decisions/`, `gotchas/`) before guessing why something is the way it is.
+- Who calls a function of the adapter:
+  `grep -rn "HostFiles.drain" adapter/src versions/servers/26.3 versions/plugins`. In a
+  patch, added lines start with `+`.
+- What a patched class looks like: `scripts/stage.sh folia`, then read
+  `proof/fork-folia/folia-server/src/minecraft/java` or `proof/fork-folia/paper-server`.
+  Moonrise is there too.
+- What a mixin really hits: extract the class from the server jar and run
+  `javap -p -c`.
+- Why something is as it is: `git log -S'<symbol>'`, `CHANGELOG.md`, and the notes in
+  ai-memory (`decisions/`, `gotchas/`).
 
 ## Gotchas already paid for
 
-- Paper/Folia check `Files.exists/isRegularFile` on the computed region name BEFORE the creation site; hooking only the `new RegionFile` site misses reads (ai-memory `gotchas/horizon-read-path-isregularfile`).
-- Plugins are disabled before the final world save on every host; stop-time durability needs a post-save hook.
-- `versions/servers/removed/` is archive only; Folia 26.1.x is archived there; Folia 26.1.2 hosts are covered by Horizon.
+- The server checks that the file exists BEFORE it creates the `RegionFile`. Hooking only
+  `new RegionFile` misses reads.
+- Plugins are disabled before the final save of the worlds, so `onDisable` proves nothing
+  about the stop.
+- `versions/servers/removed/` still matches a search. Leave it out.
