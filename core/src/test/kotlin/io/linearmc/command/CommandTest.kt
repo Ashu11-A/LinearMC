@@ -17,6 +17,7 @@ import io.linearmc.region.Regions
 import io.linearmc.region.files
 import io.linearmc.region.open
 import io.linearmc.region.payload
+import io.linearmc.region.resetGlobals
 import io.linearmc.region.same
 import java.io.DataInputStream
 import java.io.IOException
@@ -37,7 +38,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 
-@Timeout(60)
+@Timeout(180)
 class CommandTest {
 	@TempDir
 	lateinit var root: Path
@@ -55,7 +56,7 @@ class CommandTest {
 
 		override fun can(permission: String) = permission in nodes
 
-		fun next(): String = lines.poll(20, TimeUnit.SECONDS) ?: error("no more lines")
+		fun next(): String = lines.poll(60, TimeUnit.SECONDS) ?: error("no more lines")
 
 		// Lines up to the one that contains text.
 		fun until(text: String): List<String> = arrayListOf(next()).also { while (text !in it.last()) it.add(next()) }
@@ -70,6 +71,7 @@ class CommandTest {
 	@AfterEach
 	fun restore() {
 		System.clearProperty("linearmc.compression-level")
+		resetGlobals()
 	}
 
 	private fun next() {

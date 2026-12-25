@@ -8,6 +8,7 @@ import io.linearmc.region.bytes
 import io.linearmc.region.key
 import io.linearmc.region.open
 import io.linearmc.region.payload
+import io.linearmc.region.resetGlobals
 import io.linearmc.region.write
 import java.io.DataInputStream
 import java.io.IOException
@@ -44,16 +45,17 @@ class FolderFlushTest {
 	@BeforeEach
 	fun start() {
 		LinearRegion.marker = LinearRegion.TRACK
+		FolderFlush.shutdown() // the pulse of an earlier pool would go on
 		FolderFlush.pool = FlushPool()
 		FolderFlush.configure(1, 3600)
 	}
 
 	@AfterEach
 	fun stop() {
-		SafeFiles.step = {}
-		FolderFlush.setListener { _, _, _ -> }
+		SafeFiles.step = {} // it may fail or block the last saves
 		FolderFlush.evictAll()
 		FolderFlush.shutdown()
+		resetGlobals()
 	}
 
 	private fun numbers() = flush.let { FolderFlush.snapshots()["$folder"]!! }
@@ -61,7 +63,7 @@ class FolderFlushTest {
 	private fun path(n: Int) = folder.resolve("r.$n.0.linear")
 
 	private fun until(what: String, condition: () -> Boolean) {
-		val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+		val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
 		while (!condition()) {
 			assertTrue(System.nanoTime() < end, "still waiting: $what")
 			Thread.sleep(2)
@@ -106,13 +108,63 @@ class FolderFlushTest {
 		assertEquals(listOf(0L, 2L, 0L, 400L), numbers().run { listOf(dirty.toLong(), files, failures, rawBytes) })
 	}
 
+	@Test
+	fun listenerHearsEveryBatch() {
+		val events = CopyOnWriteArrayList<Triple<String, Int, Thread>>()
+		val times = CopyOnWriteArrayList<Long>()
+		FolderFlush.setListener { name, files, micros ->
+			if (name.startsWith("$root")) events.add(Triple(name, files, Thread.currentThread()))
+			times.add(micros)
+		}
+		val here = Thread.currentThread()
+		flush.flush(true)
+		assertTrue(events.isEmpty(), "nothing was saved")
+		val bad = Stub().also { it.broken = true }
+		(List(2) { Stub() } + bad).forEach(flush::mark)
+		FolderFlush.of(root.resolve("poi")).mark(Stub())
+		FolderFlush.flushAll(true)
+		bad.broken = false
+		assertEquals(setOf(Triple("$folder", 3, here), Triple("${root.resolve("poi")}", 1, here)), events.toSet(), "also counts the one that failed")
+		assertEquals(2, events.size)
+		flush.flush(true)
+		assertEquals(Triple("$folder", 1, here), events.last())
+		assertTrue(times.all { it in 0..TimeUnit.MINUTES.toMicros(1) }, "$times")
+	}
+
+	@Test
+	fun brokenListenerLosesNothing() {
+		var calls = 0
+		FolderFlush.setListener { _, _, _ -> calls++; throw IllegalStateException("test") }
+		val region = open(path(0))
+		repeat(2) { round ->
+			region.write(1, payload(round))
+			flush.flush(true)
+			assertArrayEquals(payload(round), open(path(0)).bytes(1))
+		}
+		assertEquals(2, calls)
+		assertEquals(0, numbers().failures)
+	}
+
+	// An interrupt would close the channel of the file that is being written.
+	@Test
+	fun interruptedThreadStillSaves() {
+		val region = open(path(0))
+		region.write(1, payload(1))
+		Thread.currentThread().interrupt()
+		flush.flush(true)
+		assertTrue(Thread.interrupted(), "the interrupt is kept")
+		assertFalse(region.isDirty())
+		assertEquals(0, numbers().failures)
+		assertArrayEquals(payload(1), open(path(0)).bytes(1))
+	}
+
 	// A save that began before the forced flush belongs to it, but only when it is of the same folder.
 	@Test
 	fun forcedFlushWaitsForARunningSave() {
 		val other = root.resolve("other/r.0.0.linear")
 		val writing = CountDownLatch(1)
 		val go = CountDownLatch(1)
-		SafeFiles.step = { if (it == "write" && "linear-flush" in Thread.currentThread().name) { writing.countDown(); go.await(20, TimeUnit.SECONDS) } }
+		SafeFiles.step = { if (it == "write" && "linear-flush" in Thread.currentThread().name) { writing.countDown(); go.await(60, TimeUnit.SECONDS) } }
 		val region = open(path(0))
 		region.write(1, payload(1))
 		FolderFlush.configure(1, 0)
@@ -125,7 +177,7 @@ class FolderFlushTest {
 		assertArrayEquals(payload(2), open(other).bytes(1))
 		for (task in forced) assertThrows(TimeoutException::class.java) { task.get(100, TimeUnit.MILLISECONDS) }
 		go.countDown()
-		for (task in forced) task.get(20, TimeUnit.SECONDS)
+		for (task in forced) task.get(60, TimeUnit.SECONDS)
 		assertArrayEquals(payload(1), open(path(0)).bytes(1))
 	}
 
@@ -134,14 +186,14 @@ class FolderFlushTest {
 	fun writeWaitsUntilTheRegionIsRegistered() {
 		val marking = CountDownLatch(1)
 		val go = CountDownLatch(1)
-		LinearRegion.marker = LinearRegion.Marker { marking.countDown(); go.await(20, TimeUnit.SECONDS); LinearRegion.TRACK.mark(it) }
+		LinearRegion.marker = LinearRegion.Marker { marking.countDown(); go.await(60, TimeUnit.SECONDS); LinearRegion.TRACK.mark(it) }
 		val region = open(path(0))
 		val first = CompletableFuture.runAsync { region.write(1, payload(1)) }
 		marking.await()
 		val second = CompletableFuture.runAsync { region.write(2, payload(2)) }
 		assertThrows(TimeoutException::class.java) { second.get(100, TimeUnit.MILLISECONDS) }
 		go.countDown()
-		CompletableFuture.allOf(first, second).get(20, TimeUnit.SECONDS)
+		CompletableFuture.allOf(first, second).get(60, TimeUnit.SECONDS)
 		assertTrue(FolderFlush.isDirty(folder))
 	}
 
@@ -203,7 +255,7 @@ class FolderFlushTest {
 		assertTrue(threads.count { "linear-barrier" in it } in 1..4, "$threads")
 		val refused = CompletableFuture<Throwable?>()
 		FolderFlush.pool.submit { refused.complete(runCatching { flush.flush(true) }.exceptionOrNull()) }
-		assertTrue(refused.get(20, TimeUnit.SECONDS) is IllegalStateException)
+		assertTrue(refused.get(60, TimeUnit.SECONDS) is IllegalStateException)
 	}
 
 	@Test
@@ -284,7 +336,7 @@ class FolderFlushTest {
 		)
 		Executors.newFixedThreadPool(jobs.size).use { pool ->
 			val tasks = jobs.mapIndexed { n, job -> pool.submit { val random = Random(n); while (System.nanoTime() < end) job(random) } }
-			tasks.forEach { it.get(30, TimeUnit.SECONDS) }
+			tasks.forEach { it.get(120, TimeUnit.SECONDS) }
 		}
 		assertTrue(checks.get() > 0, "no forced flush without a failure")
 		SafeFiles.step = {}

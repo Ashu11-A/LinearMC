@@ -29,9 +29,7 @@ class DurabilityTest {
 	}
 
 	@AfterEach
-	fun restore() {
-		SafeFiles.step = {}
-	}
+	fun restore() = resetGlobals()
 
 	private fun folder(): Path = Files.createDirectories(root.resolve("${folders++}/region"))
 

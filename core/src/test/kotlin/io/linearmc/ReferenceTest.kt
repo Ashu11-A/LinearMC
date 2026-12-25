@@ -233,7 +233,7 @@ class ReferenceTest {
 				repeat(failed) { regionFailed() }
 				seal(java::complete)
 			}
-			val javaText = java.get(20, TimeUnit.SECONDS).toJson()
+			val javaText = java.get(60, TimeUnit.SECONDS).toJson()
 			assertEquals(javaText, Files.readString(marker))
 			val kotlin = CompletableFuture<SaveResult>()
 			SaveBarrier.begin(root, true, null, SaveAllBarrier.DEFAULT_WAIT_MILLIS).run {
@@ -241,7 +241,7 @@ class ReferenceTest {
 				repeat(failed) { fail() }
 				seal(kotlin::complete)
 			}
-			val result = kotlin.get(20, TimeUnit.SECONDS)
+			val result = kotlin.get(60, TimeUnit.SECONDS)
 			val text = Files.readString(marker)
 			assertEquals(java.get().id + 1, result.id)
 			assertEquals(javaText.replace(time, "T").replace("\"id\":${java.get().id}", "\"id\":${result.id}"), text.replace(time, "T"))

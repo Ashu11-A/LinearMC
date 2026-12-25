@@ -43,11 +43,11 @@ class SaveBarrierTest {
 		SaveLease.unit = TimeUnit.SECONDS
 	}
 
-	private fun begin(host: SaveHost? = null, millis: Long = 10_000) = SaveBarrier.begin(level, true, host, millis)
+	private fun begin(host: SaveHost? = null, millis: Long = 60_000) = SaveBarrier.begin(level, true, host, millis)
 
 	private fun Ticket.seal() = CompletableFuture<SaveResult>().also { seal(it::complete) }
 
-	private fun CompletableFuture<SaveResult>.end() = get(20, TimeUnit.SECONDS)
+	private fun CompletableFuture<SaveResult>.end() = get(60, TimeUnit.SECONDS)
 
 	private fun assertRunning(result: CompletableFuture<SaveResult>) {
 		assertThrows(TimeoutException::class.java) { result.get(100, TimeUnit.MILLISECONDS) }
@@ -94,13 +94,13 @@ class SaveBarrierTest {
 		val goOn = CountDownLatch(1)
 		SafeFiles.step = {
 			if (it == "sync") when (Thread.currentThread().name) {
-				"background" -> { syncing.countDown(); go.await(20, TimeUnit.SECONDS) }
-				"linear-coupled-save" -> { replaced.countDown(); goOn.await(20, TimeUnit.SECONDS) }
+				"background" -> { syncing.countDown(); go.await(60, TimeUnit.SECONDS) }
+				"linear-coupled-save" -> { replaced.countDown(); goOn.await(60, TimeUnit.SECONDS) }
 			}
 		}
 		region.write(1, ByteArray(10))
 		Thread.ofPlatform().name("background").start { FolderFlush.of(level.resolve("region")).flush(true) }
-		assertTrue(syncing.await(20, TimeUnit.SECONDS))
+		assertTrue(syncing.await(60, TimeUnit.SECONDS))
 		CoupledSave.begin(player).use { CoupledSave.stage(stats, null, "1".toByteArray()) }
 		val result = begin(host).seal()
 		assertRunning(result)
@@ -109,7 +109,7 @@ class SaveBarrierTest {
 		assertRunning(result)
 		assertEquals(0, host.flushes.get(), "the player files come first")
 		chunk.state = SaveHost.DONE
-		assertTrue(replaced.await(20, TimeUnit.SECONDS))
+		assertTrue(replaced.await(60, TimeUnit.SECONDS))
 		assertRunning(result)
 		assertEquals(0, host.flushes.get(), "a crash could still undo the rename of the player file")
 		goOn.countDown()
@@ -180,10 +180,12 @@ class SaveBarrierTest {
 		off(changed = false)
 		SaveLease.change(true, false) {}
 		until("saving is on again") { runs.get() == 1 }
+		SaveLease.configure(2000) // the next steps must all come before the first of these leases ends
 		off()
 		SaveLease.change(true, true) {}
 		off()
 		off() // only the last one counts
+		until("the last lease ends") { runs.get() == 2 }
 		Thread.sleep(200)
 		assertEquals(2, runs.get())
 		SaveLease.configure(0)

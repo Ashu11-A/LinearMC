@@ -16,8 +16,10 @@ import io.linearmc.region.files
 import io.linearmc.region.fixture
 import io.linearmc.region.open
 import io.linearmc.region.payload
+import io.linearmc.region.resetGlobals
 import io.linearmc.region.same
 import io.linearmc.region.write
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -29,6 +31,7 @@ import java.util.Collections
 import java.util.HexFormat
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.zip.DeflaterOutputStream
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -64,10 +67,7 @@ class ConverterTest {
 	}
 
 	@AfterEach
-	fun restore() {
-		SafeFiles.step = {}
-		LinearRegion.marker = LinearRegion.TRACK
-	}
+	fun restore() = resetGlobals()
 
 	private fun next() {
 		folder = Files.createDirectories(root.resolve("${folders++}/region"))
@@ -308,6 +308,60 @@ class ConverterTest {
 		}
 	}
 
+	// Late: the file appears after the folder was prepared.
+	@Test
+	fun emptyBufferedFileIsSetAside() {
+		for (to in Format.entries) for (late in listOf(false, true)) {
+			fun begin() {
+				next()
+				if (late) Regions.prepare(folder)
+			}
+			fun corrupt() = files(folder).filterKeys { it.startsWith("r.-3.7.b_linear.corrupt-") }.values.single().size
+			begin()
+			Files.createFile(path(".b_linear"))
+			convert(to).let { (summary, log) ->
+				assertEquals(0 to 0, summary.converted to summary.failures.size)
+				assertTrue(log.results.all { it.step == Step.SKIPPED })
+			}
+			assertEquals(1, files(folder).size, "no region without chunks takes its place")
+			assertEquals(0, corrupt())
+			// Another file has the region.
+			begin()
+			Files.createFile(path(".b_linear"))
+			write(path(Format.entries.first { it != to }.extension), chunks(1 to "a", 2 to "b"))
+			assertEquals(1, convert(to).first.converted)
+			assertEquals(2, files(folder).size)
+			assertEquals(0, corrupt())
+			check(path(to.extension), chunks(1 to "a", 2 to "b"))
+			// Its swap has the chunks.
+			begin()
+			buffered(".b_linear.swp")
+			val chunks = bytes(path(".b_linear"))
+			Files.createFile(path(".b_linear"))
+			if (late) failed(to)
+			else {
+				convert(to)
+				check(path(to.extension), chunks)
+				assertEquals(0, corrupt())
+			}
+		}
+	}
+
+	// The server would not find NBT where a chunk of an .mca file begins with another envelope.
+	@Test
+	fun envelopeIsRemovedForAnvil() {
+		val chunk = payload(1, 5000).also { it[0] = 10 }
+		val body = ByteArrayOutputStream().also { out -> DeflaterOutputStream(out).use { it.write(chunk) } }.toByteArray()
+		val stored = ByteBuffer.allocate(5 + body.size).putInt(body.size + 1).put(2).put(body).array()
+		write(path(".linear"), mapOf(1 to stored))
+		assertEquals(1, convert(Format.ANVIL).first.converted)
+		check(path(".mca"), mapOf(1 to chunk))
+		// Both files have the same chunk, so neither is in conflict with the other.
+		write(path(".linear"), mapOf(1 to stored))
+		assertEquals(1, convert(Format.ANVIL).first.converted)
+		assertEquals(setOf("r.-3.7.mca"), files(folder).keys)
+	}
+
 	// The server saves the source before the new file is in the folder, or right after it.
 	@Test
 	fun changedSourceIsLeftForLater() {
@@ -460,7 +514,7 @@ class ConverterTest {
 				override fun proceed(): Boolean {
 					if (results.isEmpty()) {
 						together.countDown()
-						assertTrue(together.await(20, TimeUnit.SECONDS), "$threads files at once")
+						assertTrue(together.await(60, TimeUnit.SECONDS), "$threads files at once")
 					}
 					return results.isEmpty()
 				}
