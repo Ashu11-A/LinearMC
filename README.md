@@ -31,7 +31,7 @@ instead of an <code>.mca</code> file. Blocks, items, players and plugins see the
 
 ## At a glance
 
-* On three real regions, `.linear` files were an estimated 33% to 98% smaller than `.mca`.
+* Two public worlds of 2 and 3 GiB became 49% and 57% smaller than with `.mca`.
 * The `.mca` files of a Linear world are **converted at the first start**. Older Linear files are read as they are.
 * Worlds can be converted back to `.mca`, and then the stock server jar works again.
 * A player file is written only after the chunks around the player are on disk, so a crash does not lose an item that was just put in a chest.
@@ -51,7 +51,14 @@ CPU time on a real overworld region with 1,024 chunks (43 MiB unpacked):
 | Save after 32 changed chunks spread over the region | 531.7 ms | 163.5 ms | 3.3x |
 | Save after every chunk changed | 578.8 ms | 411.0 ms | 1.4x |
 
-Size of the same chunks on disk:
+Size of two whole public worlds, all dimensions, with entities and points of interest:
+
+| World | `.mca` | v2.0 | Smaller |
+| --- | ---: | ---: | ---: |
+| [Hermitcraft 9](https://archive.org/details/hermitcraft9) | 2,101 MiB | 1,066 MiB | 49% |
+| [CoffeeCraft season 0](https://archive.org/details/CoffeeCraft_S00_World) | 3,010 MiB | 1,284 MiB | 57% |
+
+Size of single regions:
 
 | Real region | `.mca` (estimate) | v2.0 | v2.0 against `.mca` |
 | --- | ---: | ---: | ---: |

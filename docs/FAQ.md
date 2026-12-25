@@ -6,7 +6,7 @@ No. Blocks, items and the plugin API stay the same. This is also true for Bedroc
 
 ## How much disk space will I save?
 
-It depends on the world. Compared with `.mca`, a full overworld region was about 33% smaller and a nearly empty End region about 98% smaller, by estimate. [Performance](performance.md) has the measurements.
+It depends on the world. Two public worlds of 2 and 3 GiB became 49% and 57% smaller than with `.mca`. A full overworld region was about 33% smaller and a nearly empty End region about 98% smaller, by estimate. [Performance](performance.md) has the measurements.
 
 ## Is it safe?
 

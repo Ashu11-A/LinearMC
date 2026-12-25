@@ -30,6 +30,23 @@ Three real `.mca` regions with 1,024 chunks each. The table has the median **CPU
 - The last row is an estimate of the `.mca` without unused sectors. A chunk takes at least 4 KiB there, so nearly empty regions save the most.
 - The old version here is the core of v1.4 with later data safety fixes that were never released on their own.
 
+### Whole worlds
+
+Two public worlds, converted with the converter of v2 at the default level 6. It read every chunk back and compared it: 843,410 chunks in 3,411 files, no failure. No server was running.
+
+| Files | Hermitcraft 9: `.mca` → V3 | Smaller | CoffeeCraft season 0: `.mca` → V3 | Smaller |
+| --- | ---: | ---: | ---: | ---: |
+| Overworld | 1,518.5 → 883.6 MiB | 42% | 2,549.4 → 1,237.0 MiB | 51% |
+| Nether | 263.2 → 164.3 MiB | 38% | 75.1 → 28.2 MiB | 62% |
+| The End | 145.0 → 7.1 MiB | 95% | 380.2 → 18.9 MiB | 95% |
+| Entities | 142.9 → 10.5 MiB | 93% | none | |
+| Points of interest | 31.7 → 0.6 MiB | 98% | 5.4 → 0.3 MiB | 94% |
+| **Total** | **2,101.3 → 1,066.0 MiB** | **49%** | **3,010.1 → 1,284.4 MiB** | **57%** |
+| Total, without unused sectors in the `.mca` | 1,891.4 → 1,066.0 MiB | 44% | 2,965.8 → 1,284.4 MiB | 57% |
+
+- Other files of the worlds, such as player data and maps, keep their size and are not counted. Empty `.mca` files are not counted either.
+- The saving depends on the world: the denser the chunks, the smaller it is.
+
 ### A generated region
 
 One generated region with 1,024 chunks (42.5 MiB before compression), at level 6. The table has the median of 9 rounds, in milliseconds of **elapsed** time, all from one run on one machine. A small test program with a 1 GiB heap used one region at a time, and the files were already in the disk cache.
