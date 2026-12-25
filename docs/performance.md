@@ -20,7 +20,7 @@ The gain comes from doing less work: only the buckets that changed are compresse
 
 ### Real regions
 
-The same test on three real `.mca` regions with 1,024 chunks each, with the libraries that the release ships, on a computer that was busy with other work. Median **CPU** time in milliseconds of 9 rounds, old version with V1 (its default) against the Kotlin version.
+The same test on three real `.mca` regions with 1,024 chunks each, with the libraries that the release ships, on a computer that was busy with other work. Median **CPU** time in milliseconds of 9 rounds, old version with V1 (its default) against the Kotlin version. The old version is the core of v1.4 with later data safety fixes that were never released on their own.
 
 | Operation | Overworld (43.4 MiB unpacked) | Modpack dimension (23.3 MiB) | The End (4.5 MiB) |
 | --- | --- | --- | --- |

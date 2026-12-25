@@ -41,6 +41,30 @@ step with the chunks around them.
 * A player file is written only after the chunks of the player's region reach the disk, so a crash cannot delete an item the player just put in a chest.
 * `save-all flush` returns only when the world is on disk, and leaves a marker file that backup scripts can check.
 
+## v1 and v2 compared
+
+LinearMC v2 is a rewrite in Kotlin. It compresses only the groups of 16 chunks that changed, where v1 compressed the whole region on every save.
+
+CPU time on a real overworld region with 1,024 chunks (43 MiB unpacked):
+
+| Operation | v1.4 | v2.0 | Less CPU |
+| --- | ---: | ---: | ---: |
+| Open a region and read 1 chunk | 132.7 ms | 5.3 ms | 25x |
+| Save after 1 changed chunk | 584.5 ms | 11.7 ms | 50x |
+| Save after 32 changed chunks close together | 561.3 ms | 50.6 ms | 11x |
+| Save after 32 changed chunks spread over the region | 531.7 ms | 163.5 ms | 3.3x |
+| Save after every chunk changed | 578.8 ms | 411.0 ms | 1.4x |
+
+Size of the same chunks on disk:
+
+| Real region | `.mca` (estimate) | v1.4 | v2.0 | v2.0 against `.mca` |
+| --- | ---: | ---: | ---: | ---: |
+| Overworld | 8.65 MiB | 5.71 MiB | 5.80 MiB | 33% smaller |
+| Modpack dimension, mostly empty | 4.34 MiB | 0.55 MiB | 0.60 MiB | 86% smaller |
+| The End, nearly empty | 4.03 MiB | 0.05 MiB | 0.08 MiB | 98% smaller |
+
+These are medians of the storage code alone, without a server or players, and each version uses its default layout (v1.4 writes V1, v2.0 writes V3). They do not promise the same gain in TPS. A file from v1 gets the fast saves after its first save in v2. `docs/performance.md` has the method, the other regions and the cases without a gain.
+
 ## Compatibility
 
 * **Folia 26.3**: supported. On Folia 26.1.2, use the Horizon plugin; the 26.1.x fork is archived.
