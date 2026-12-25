@@ -53,11 +53,11 @@ CPU time on a real overworld region with 1,024 chunks (43 MiB unpacked):
 
 Size of the same chunks on disk:
 
-| Real region | `.mca` (estimate) | v1.4 | v2.0 | v2.0 against `.mca` |
-| --- | ---: | ---: | ---: | ---: |
-| Overworld | 8.65 MiB | 5.71 MiB | 5.80 MiB | 33% smaller |
-| Modpack dimension, mostly empty | 4.34 MiB | 0.55 MiB | 0.60 MiB | 86% smaller |
-| The End, nearly empty | 4.03 MiB | 0.05 MiB | 0.08 MiB | 98% smaller |
+| Real region | `.mca` (estimate) | v2.0 | v2.0 against `.mca` |
+| --- | ---: | ---: | ---: |
+| Overworld | 8.65 MiB | 5.80 MiB | 33% smaller |
+| Modpack dimension, mostly empty | 4.34 MiB | 0.60 MiB | 86% smaller |
+| The End, nearly empty | 4.03 MiB | 0.08 MiB | 98% smaller |
 
 These are medians of the storage code alone, without a server or players, and each version uses its default layout (v1.4 writes V1, v2.0 writes V3). They do not promise the same gain in TPS. A file from v1 gets the fast saves after its first save in v2. `docs/performance.md` has the method, the other regions and the cases without a gain.
 
